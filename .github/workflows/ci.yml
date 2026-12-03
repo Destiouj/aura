@@ -1,11 +1,13 @@
-# Build the Mac OS 9 application on every push to main and every pull request.
+# Build the Mac OS 9 application on every push to main and every pull request,
+# and publish a GitHub Release on pushes to main (or manual runs).
 #
 #   ppc       the Mac OS 9 application and the self-extracting archive
 #             (build-ppc.yml), uploaded as artifacts
+#   release   creates a GitHub Release with Aura-VERSION.hqx and
+#             Aura-VERSION.sea.bin attached
 #
-# Releases are made by release.yml. Nothing here needs the guest disk
-# images, QEMU or a secret. Actions are pinned to a commit; the comment
-# names the release.
+# Nothing here needs the guest disk images, QEMU or a secret. Actions are
+# pinned to a commit; the comment names the release.
 name: CI
 
 on:
@@ -21,3 +23,36 @@ jobs:
   ppc:
     name: Mac OS 9
     uses: ./.github/workflows/build-ppc.yml
+
+  release:
+    name: Publish GitHub Release
+    needs: ppc
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: artifacts
+          merge-multiple: true
+      - name: Create or update release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.ppc.outputs.version }}
+          SHA: ${{ github.sha }}
+        run: |
+          SHORT="${SHA:0:7}"
+          TAG="v${VERSION}-${SHORT}"
+          HQX="artifacts/Aura-${VERSION}.hqx"
+          SEA="artifacts/Aura-${VERSION}.sea.bin"
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$HQX" "$SEA" --repo "$GITHUB_REPOSITORY" --clobber
+          else
+            gh release create "$TAG" "$HQX" "$SEA" \
+              --repo "$GITHUB_REPOSITORY" \
+              --target "$SHA" \
+              --title "Aura ${VERSION} (${SHORT})" \
+              --generate-notes
+          fi
