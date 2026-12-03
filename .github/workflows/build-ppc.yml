@@ -89,6 +89,13 @@ jobs:
         run: |
           sudo apt-get update -q
           sudo apt-get install -y -q $RETRO68_DEPS
+      - name: Stamp CI build version
+        run: |
+          base=$(tools/version.sh)
+          maj_min="${base%.*}"
+          ver="${maj_min}.${GITHUB_RUN_NUMBER}"
+          sed -i "s/^#define AU_VERSION \"[^\"]*\"/#define AU_VERSION \"${ver}\"/" src/browser/credits.h
+          echo "Building Aura version: $(tools/version.sh)"
       - name: Build
         run: ./build.sh ppc
       - name: Name the artifacts

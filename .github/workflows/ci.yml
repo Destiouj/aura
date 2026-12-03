@@ -44,7 +44,7 @@ jobs:
           SHA: ${{ github.sha }}
         run: |
           SHORT="${SHA:0:7}"
-          TAG="v${VERSION}-${SHORT}"
+          TAG="v${VERSION}"
           HQX="artifacts/Aura-${VERSION}.hqx"
           SEA="artifacts/Aura-${VERSION}.sea.bin"
           if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
