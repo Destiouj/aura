@@ -56,15 +56,9 @@ jobs:
     if: needs.release-please.outputs.release_created == 'true'
     uses: ./.github/workflows/build-ppc.yml
 
-  build-linux:
-    name: Linux (GTK4)
-    needs: release-please
-    if: needs.release-please.outputs.release_created == 'true'
-    uses: ./.github/workflows/build-linux.yml
-
   upload:
     name: Attach the packages
-    needs: [release-please, build, build-linux]
+    needs: [release-please, build]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -78,10 +72,9 @@ jobs:
         env:
           TAG: ${{ needs.release-please.outputs.tag_name }}
           VERSION: ${{ needs.build.outputs.version }}
-          LINUX_VERSION: ${{ needs.build-linux.outputs.version }}
         run: |
-          if [ "$TAG" != "v$VERSION" ] || [ "$TAG" != "v$LINUX_VERSION" ]; then
-            echo "The tag is $TAG, but the builds are versions $VERSION and $LINUX_VERSION." >&2
+          if [ "$TAG" != "v$VERSION" ]; then
+            echo "The tag is $TAG, but the build is version $VERSION." >&2
             exit 1
           fi
           ls -l artifacts
@@ -93,5 +86,4 @@ jobs:
         run: >-
           gh release upload "$TAG"
           "artifacts/Aura-$VERSION.hqx" "artifacts/Aura-$VERSION.sea.bin"
-          "artifacts/aura_${VERSION}_amd64.deb" "artifacts/Aura-$VERSION-x86_64.AppImage"
           --repo "$GITHUB_REPOSITORY" --clobber
