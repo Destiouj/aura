@@ -11,6 +11,7 @@
 #define AURA_MACOS9_QT_MAC_H
 
 #include "core/core.h"
+#include "paint/paint.h"
 
 #include <Multiverse.h>
 #include <stdbool.h>

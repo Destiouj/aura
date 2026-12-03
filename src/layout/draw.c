@@ -1989,7 +1989,7 @@ static void paint_replaced(PCtx *P, LBlock *b, float ox, float oy)
                 float rad = l_min(28.0f, dim * 0.22f);
                 float cx = cb.x + cb.w * 0.5f, cy = cb.y + cb.h * 0.5f;
                 AuRect cr = {cx - rad, cy - rad, rad * 2.0f, rad * 2.0f};
-                AuRadii rr = {rad, rad, rad, rad, rad, rad, rad, rad};
+                AuRadii rr = {{rad, rad, rad, rad}, {rad, rad, rad, rad}};
                 au_fill_rounded_rect(P->c, cr, &rr, AU_RGBA(0, 0, 0, 175));
                 float t = rad * 0.45f;
                 AuPath tri;
@@ -2062,7 +2062,7 @@ static void paint_replaced(PCtx *P, LBlock *b, float ox, float oy)
                     float rad = l_min(28.0f, dim * 0.22f);
                     float cx = cb.x + cb.w * 0.5f, cy = cb.y + cb.h * 0.5f;
                     AuRect cr = {cx - rad, cy - rad, rad * 2.0f, rad * 2.0f};
-                    AuRadii rr = {rad, rad, rad, rad, rad, rad, rad, rad};
+                    AuRadii rr = {{rad, rad, rad, rad}, {rad, rad, rad, rad}};
                     au_fill_rounded_rect(P->c, cr, &rr, AU_RGBA(0, 0, 0, 175));
                     float t = rad * 0.45f;
                     AuPath tri;

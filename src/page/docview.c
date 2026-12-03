@@ -2524,8 +2524,8 @@ bool au_docview_first_video_rect(AuDocView *dv, AuIRect *out)
     if (!dv || !dv->doc || !dv->layout || !out)
         return false;
     au_docview_update(dv);
-    AuNode *cur = dv->doc->root;
-    while (cur) {
+    for (AuNode *cur = au_node_next(&dv->doc->node, &dv->doc->node); cur;
+         cur = au_node_next(cur, &dv->doc->node)) {
         if (au_is_html_element(cur, AU_ATOM_video)) {
             AuRect b;
             if (au_layout_element_rect(dv->layout, au_as_element(cur), &b)) {
@@ -2533,14 +2533,6 @@ bool au_docview_first_video_rect(AuDocView *dv, AuIRect *out)
                 return true;
             }
             return false;
-        }
-        if (cur->first_child) {
-            cur = cur->first_child;
-        } else {
-            while (cur && !cur->next)
-                cur = cur->parent;
-            if (cur)
-                cur = cur->next;
         }
     }
     return false;
