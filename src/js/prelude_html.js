@@ -1108,7 +1108,13 @@ defProps(HTMLMediaElement.prototype, {
     play() { return Promise.reject(domErr('Media playback is not supported', 'NotSupportedError')); },
     pause() {},
     load() {},
-    canPlayType() { return ''; },
+    canPlayType(type) {
+        const s = String(type || '').toLowerCase().trim();
+        const mime = s.split(';')[0].trim();
+        if (mime === 'video/mp4' || mime === 'video/x-m4v' || mime === 'video/quicktime')
+            return s.indexOf('codecs=') >= 0 ? 'probably' : 'maybe';
+        return '';
+    },
     get paused() { return true; },
     get ended() { return false; },
     get currentTime() { return 0; },

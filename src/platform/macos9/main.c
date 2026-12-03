@@ -7,6 +7,7 @@
  * when it changes, just before a menu is shown or a command key is
  * looked up. */
 #include "mac.h"
+#include "qt_mac.h"
 
 #include "core/region.h"
 
@@ -1288,6 +1289,7 @@ int main(void)
     build_menu_bar();
     DrawMenuBar();
     mac_context_init();
+    mac_qt_init();
 
     SetCursor(*GetCursor(watchCursor));
     g_fonts = au_fontset_new();
@@ -1344,7 +1346,7 @@ int main(void)
         /* A parked script resumes at the next idle pass: a sleep of two
          * ticks after each 100 ms slice was 13% of the time Cloudflare's
          * challenge took (2026-11-19). */
-        if (held || au_browser_ready(g_browser))
+        if (held || au_browser_ready(g_browser) || mac_qt_any_active())
             sleep = 0;
         EventRecord ev;
         bool got = WaitNextEvent(everyEvent, &ev, sleep, NULL);
@@ -1380,6 +1382,7 @@ int main(void)
     /* With the pages gone: clear what the privacy options say, save
      * cookies and HSTS, and free the network stack (the entropy pool
      * writes its seed file last). */
+    mac_qt_quit();
     mac_net_quit();
     au_app_free(g_app);
     g_app = NULL;

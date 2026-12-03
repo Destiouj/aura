@@ -765,6 +765,26 @@ static bool cb_copy_text(void *ctx, AuPage *p, const char *utf8, size_t len)
     return true;
 }
 
+static void cb_video_play(void *ctx, AuPage *p, const char *url, AuIRect rect)
+{
+    AuTab *t = ctx;
+    const AuBrowserHost *h = &t->win->browser->host;
+    (void)p;
+    if (!h->video_play || !is_active(t))
+        return;
+    h->video_play(h->ctx, t->win, url, rect);
+}
+
+static void cb_video_stop(void *ctx, AuPage *p)
+{
+    AuTab *t = ctx;
+    const AuBrowserHost *h = &t->win->browser->host;
+    (void)p;
+    if (!h->video_stop || !is_active(t))
+        return;
+    h->video_stop(h->ctx, t->win);
+}
+
 /* The page's load turned out to be a file to save. */
 static bool cb_download(void *ctx, AuPage *p, const AuFetchResponse *r, uint32_t handoff)
 {
@@ -1200,10 +1220,29 @@ static AuTab *make_tab(AuBrowserWindow *w, int index)
                      b->host.random ? env_random : NULL, b->host.coro, env_memory_free, env_storage,
                      env_history, env_bookmarks, env_dark, b->host.script_coro, env_screen_bits,
                      env_script_hints, env_script_code};
-    AuPageCallbacks cb = {t,         cb_title,  cb_url,        cb_started,      cb_progress,  cb_finished,
-                          cb_open,   cb_status, cb_invalidate, cb_content_size, cb_scroll_to, cb_download,
-                          cb_submit_post, cb_popup, cb_choose_file, cb_confirm, cb_go_back,
-                          cb_history_push, cb_history_go, cb_history_length, cb_copy_text};
+    AuPageCallbacks cb = {t,
+                          cb_title,
+                          cb_url,
+                          cb_started,
+                          cb_progress,
+                          cb_finished,
+                          cb_open,
+                          cb_status,
+                          cb_invalidate,
+                          cb_content_size,
+                          cb_scroll_to,
+                          cb_download,
+                          cb_submit_post,
+                          cb_popup,
+                          cb_choose_file,
+                          cb_confirm,
+                          cb_go_back,
+                          cb_history_push,
+                          cb_history_go,
+                          cb_history_length,
+                          cb_copy_text,
+                          b->host.video_play ? cb_video_play : NULL,
+                          b->host.video_stop ? cb_video_stop : NULL};
     t->page = au_page_new(&env, &cb);
     if (b->storage) {
         t->storage_ns = au_web_storage_ns_new(b->storage);

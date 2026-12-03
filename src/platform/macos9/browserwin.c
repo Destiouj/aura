@@ -28,6 +28,7 @@
 #include "page/page.h" /* AuDocViewStats, for Page Timings */
 #include "browser/scene.h"
 #include "clock_mac.h"
+#include "qt_mac.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -39,6 +40,7 @@ struct BrowserWin {
     AuSurface *surf;
     ControlHandle vscroll, hscroll;
     TEHandle te;
+    MacQtPlayer *qt;
     bool field_focus;
     bool closing;
     AuPresent pres; /* damage and the pending scroll move */
@@ -157,10 +159,12 @@ static void blit(BrowserWin *b, AuIRect r)
     SetPort((GrafPtr)b->base.win);
     const AuChromeLayout *l = &b->bw->layout;
     Rect q = qd_rect(r);
+    AuIRect qtr = b->qt ? mac_qt_visible_rect(b->qt) : (AuIRect){0, 0, 0, 0};
+    bool has_qt = !au_irect_empty(qtr) && touches(r, qtr);
     RgnHandle mask = NULL;
     /* A mask only when r reaches the native parts (most copies are page
      * strips, which do not). */
-    if (touches(r, l->vscroll) || touches(r, l->grow) || touches(r, l->hscroll)) {
+    if (touches(r, l->vscroll) || touches(r, l->grow) || touches(r, l->hscroll) || has_qt) {
         RgnHandle cut = NewRgn();
         mask = NewRgn();
         if (!mask || !cut)
@@ -175,6 +179,11 @@ static void blit(BrowserWin *b, AuIRect r)
         if (!au_irect_empty(l->hscroll)) {
             Rect hr = qd_rect(l->hscroll);
             RectRgn(cut, &hr);
+            DiffRgn(mask, cut, mask);
+        }
+        if (has_qt) {
+            Rect qr = qd_rect(qtr);
+            RectRgn(cut, &qr);
             DiffRgn(mask, cut, mask);
         }
         DisposeRgn(cut);
@@ -249,6 +258,8 @@ static void flush(BrowserWin *b)
         scroll_screen(b, r.area, r.dx, r.dy);
     for (int i = 0; i < r.n; i++)
         blit(b, r.rects[i]);
+    if (b->qt && mac_qt_is_active(b->qt))
+        mac_qt_draw(b->qt);
     uint32_t t2 = au_mac_clock_us();
     b->paint_us += t1 - t0;
     b->blit_us += t2 - t1;
@@ -554,12 +565,26 @@ static void host_invalidate(void *ctx, AuBrowserWindow *w, AuIRect r)
         au_present_invalidate(&b->pres, r);
 }
 
+static void sync_qt_layout(BrowserWin *b)
+{
+    if (!b || !b->qt || !mac_qt_is_active(b->qt))
+        return;
+    AuTab *t = au_bw_active_tab(b->bw);
+    mac_qt_layout(b->qt, b->bw->layout.page, t ? t->scroll_x : 0, t ? t->scroll_y : 0);
+}
+
 static void host_scroll_area(void *ctx, AuBrowserWindow *w, AuIRect area, int dx, int dy)
 {
     BrowserWin *b = w->platform;
     (void)ctx;
-    if (b)
-        au_present_scroll(&b->pres, area, dx, dy);
+    if (!b)
+        return;
+    if (b->qt && mac_qt_is_active(b->qt)) {
+        sync_qt_layout(b);
+        au_present_invalidate(&b->pres, area);
+        return;
+    }
+    au_present_scroll(&b->pres, area, dx, dy);
 }
 
 static void host_changed(void *ctx, AuBrowserWindow *w, unsigned what)
@@ -568,8 +593,12 @@ static void host_changed(void *ctx, AuBrowserWindow *w, unsigned what)
     (void)ctx;
     if (!b)
         return;
-    if (what & AU_CHANGED_LAYOUT)
+    if (what & AU_CHANGED_ACTIVE_TAB)
+        mac_qt_stop(b->qt);
+    if (what & AU_CHANGED_LAYOUT) {
         place_controls(b);
+        sync_qt_layout(b);
+    }
     if (what & AU_CHANGED_FIELD) {
         if (!(b->field_focus && w->field))
             field_set(b, au_bw_field_text(w), b->field_focus);
@@ -582,8 +611,10 @@ static void host_changed(void *ctx, AuBrowserWindow *w, unsigned what)
         SetWTitle(b->base.win, p);
         mac_menus_dirty();
     }
-    if (what & AU_CHANGED_SCROLL)
+    if (what & AU_CHANGED_SCROLL) {
         update_scroll(b);
+        sync_qt_layout(b);
+    }
     if (what & AU_CHANGED_MENUS)
         mac_menus_dirty();
     if ((what & AU_CHANGED_FOCUS_PAGE) && b->field_focus) {
@@ -804,6 +835,24 @@ static int host_screen_bits(void *ctx)
     return gd && (**gd).gdPMap ? (**(**gd).gdPMap).pixelSize : 0;
 }
 
+static bool host_video_play(void *ctx, AuBrowserWindow *w, const char *url, AuIRect doc_rect)
+{
+    BrowserWin *b = w ? w->platform : NULL;
+    (void)ctx;
+    if (!b || !b->qt)
+        return false;
+    AuTab *t = au_bw_active_tab(b->bw);
+    return mac_qt_play(b->qt, url, doc_rect, b->bw->layout.page, t ? t->scroll_x : 0, t ? t->scroll_y : 0);
+}
+
+static void host_video_stop(void *ctx, AuBrowserWindow *w)
+{
+    BrowserWin *b = w ? w->platform : NULL;
+    (void)ctx;
+    if (b && b->qt)
+        mac_qt_stop(b->qt);
+}
+
 void browserwin_host(AuBrowserHost *h)
 {
     memset(h, 0, sizeof *h);
@@ -829,6 +878,10 @@ void browserwin_host(AuBrowserHost *h)
     h->script_coro = mac_coro_ops();
     h->memory_free_kb = host_memory_free;
     h->screen_bits = host_screen_bits;
+    if (mac_qt_available()) {
+        h->video_play = host_video_play;
+        h->video_stop = host_video_stop;
+    }
 }
 
 /* ---- Events ---- */
@@ -858,6 +911,8 @@ static void bw_update(MacWin *mw)
     int cw, ch;
     content_size(b, &cw, &ch);
     blit(b, (AuIRect){0, 0, cw, ch});
+    if (b->qt && mac_qt_is_active(b->qt))
+        mac_qt_draw(b->qt);
     DrawControls(w);
     draw_grow_box(b);
     EndUpdate(w);
@@ -875,6 +930,8 @@ static void bw_activate(MacWin *mw, bool on)
         else
             TEDeactivate(b->te);
     }
+    if (b->qt)
+        mac_qt_activate(b->qt, on);
     au_bw_set_active(b->bw, on);
     draw_grow_box(b);
     flush(b);
@@ -1114,6 +1171,8 @@ static void bw_click(MacWin *mw, EventRecord *ev)
         field_revert(b);
         focus_field(b, false);
     }
+    if (h.part == AU_HIT_PAGE && b->qt && mac_qt_event(b->qt, ev))
+        return;
     track_mouse(b, ev, pt);
 }
 
@@ -1164,6 +1223,8 @@ static bool bw_key(MacWin *mw, EventRecord *ev)
     uint32_t mods = mods_of(ev->modifiers);
     int key = 0;
     uint32_t uc = 0;
+    if (b->qt && mac_qt_event(b->qt, ev))
+        return true;
     switch (ch) {
     case 0x1E: key = AU_KEY_UP; break;
     case 0x1F: key = AU_KEY_DOWN; break;
@@ -1328,6 +1389,8 @@ static void bw_idle(MacWin *mw)
 {
     BrowserWin *b = (BrowserWin *)mw;
     au_bw_idle(b->bw);
+    if (b->qt)
+        mac_qt_idle(b->qt);
     if (mw->win == FrontWindow() && g_in_front) {
         SetPort((GrafPtr)mw->win);
         if (b->field_focus)
@@ -1366,6 +1429,7 @@ static void bw_grow(MacWin *mw)
     content_size(b, &w, &h);
     au_bw_resize(b->bw, w, h);
     place_controls(b);
+    sync_qt_layout(b);
     invalidate_all(b);
     Rect r;
     GetWindowPortBounds(mw->win, &r);
@@ -1399,6 +1463,10 @@ void browserwin_close(BrowserWin *b)
             *p = b->next;
             break;
         }
+    }
+    if (b->qt) {
+        mac_qt_free(b->qt);
+        b->qt = NULL;
     }
     au_browser_window_free(b->bw);
     if (b->te)
@@ -1472,6 +1540,7 @@ BrowserWin *browserwin_new(const char *url, const AuSessionWindow *sw)
     if (!w)
         mac_out_of_memory(sizeof(WindowRecord));
     b->base.win = w;
+    b->qt = mac_qt_new(w);
     SetPort((GrafPtr)w);
     Rect sr = {0, 0, 10, 10};
     short sbproc = live_scroll_bars() ? kLiveScrollBarProc : scrollBarProc;

@@ -208,6 +208,9 @@ typedef struct AuDocViewCallbacks {
     /* Optional. Script puts text on the clipboard; false when it may not
      * (no clipboard, a tab in the background). */
     bool (*copy_text)(void *ctx, AuDocView *dv, const char *utf8, size_t len);
+    /* Optional. User clicked a <video> element: url is the resolved media
+     * URL and rect is the element's layout box in document coordinates. */
+    void (*video_play)(void *ctx, AuDocView *dv, const char *url, AuIRect rect);
 } AuDocViewCallbacks;
 
 AuDocView *au_docview_new(AuFontSet *fonts, const AuLoader *loader, const AuDocViewCallbacks *cb);
@@ -555,6 +558,8 @@ uint32_t au_docview_frame_count(const AuDocView *dv);
 AuElement *au_docview_find_fragment(AuDocView *dv, const char *frag);
 /* The document y to scroll to for a fragment, or -1 when not found. */
 int au_docview_fragment_y(AuDocView *dv, const char *frag);
+/* Finds the first <video> element in dv and returns its document layout box. */
+bool au_docview_first_video_rect(AuDocView *dv, AuIRect *out);
 
 /* ---- URLs ----
  * Resolves rel against base into out (cap bytes). A small, limited

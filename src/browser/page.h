@@ -427,6 +427,9 @@ typedef struct AuPageCallbacks {
      * (navigator.clipboard.writeText during a click or key press);
      * false when there is no clipboard. */
     bool (*copy_text)(void *ctx, AuPage *p, const char *utf8, size_t len);
+    /* Optional. Embedded native video player (e.g. QuickTime 6 on Mac OS 9). */
+    void (*video_play)(void *ctx, AuPage *p, const char *url, AuIRect rect);
+    void (*video_stop)(void *ctx, AuPage *p);
 } AuPageCallbacks;
 
 /* Creates a page showing nothing (about:blank). env and cb are copied. */

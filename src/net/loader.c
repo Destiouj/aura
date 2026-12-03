@@ -799,7 +799,7 @@ AuNetDownload *au_net_download_start(AuNetLoader *l, const char *url, int64_t of
 AuNetDownload *au_net_download_adopt(AuNetLoader *l, uint32_t id, const AuDownloadSink *sink)
 {
     Req *r = find(l, id);
-    if (!r || r->dl || r->is_data)
+    if (!r || r->dl || r->is_data || r->cancelled)
         return NULL;
     AuNetDownload *d = au_calloc(sizeof *d);
     d->l = l;

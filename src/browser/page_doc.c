@@ -32,6 +32,7 @@
 #include "../image/cache.h"
 #include "../layout/selection.h"
 #include "../js/storage_call.h"
+#include "../media/mp4ref.h"
 #include "../net/auth.h" /* au_base64_encode */
 #include "../net/dataurl.h"
 #include "../net/policy.h"
@@ -1155,6 +1156,14 @@ static bool dv_copy_text(void *ctx, AuDocView *dv, const char *utf8, size_t len)
     AuPage *p = ctx;
     (void)dv; /* a frame's script writes for its page too */
     return p->cb.copy_text && p->cb.copy_text(p->cb.ctx, p, utf8, len);
+}
+
+static void dv_video_play(void *ctx, AuDocView *dv, const char *url, AuIRect rect)
+{
+    AuPage *p = ctx;
+    if (dv != p->dv || !p->cb.video_play)
+        return;
+    p->cb.video_play(p->cb.ctx, p, url, rect);
 }
 
 static int dv_history_length(void *ctx, AuDocView *dv)
@@ -2342,6 +2351,7 @@ static void new_view(AuPage *p)
     dcb.history_go = dv_history_go;
     dcb.history_length = dv_history_length;
     dcb.copy_text = dv_copy_text;
+    dcb.video_play = dv_video_play;
     p->dv = au_docview_new(p->env.fonts, &loader, &dcb);
     au_docview_set_request_ex(p->dv, loader_request_ex);
     au_docview_set_viewport(p->dv, p->vw, p->vh);
@@ -2551,6 +2561,8 @@ static bool show_kept(AuPage *p, const char *url, int rx, int ry, bool keep)
         hide_ms = now(p) - t0;
     }
     /* The page's state becomes the kept document's. */
+    if (p->cb.video_stop)
+        p->cb.video_stop(p->cb.ctx, p);
     set_str(&p->url, url);
     au_free(p->cert);
     p->cert = k->cert;
@@ -2782,6 +2794,8 @@ void au_page_set_discarded(AuPage *p, const char *url, const char *title)
  * then). */
 static void begin_doc(AuPage *p, const char *url)
 {
+    if (p->cb.video_stop)
+        p->cb.video_stop(p->cb.ctx, p);
     au_page_clear_selection(p);
     if (au_docview_hover_link(p->dv)[0] && p->cb.status_text)
         p->cb.status_text(p->cb.ctx, p, "");
@@ -3890,6 +3904,52 @@ static void main_response(AuPage *p, const AuFetchResponse *r)
 
 static bool main_download(AuPage *p, const AuFetchResponse *r, uint32_t handoff)
 {
+    /* Streamable http:// MP4/MOV: instead of downloading the whole file,
+     * cancel the download transfer, show a standalone <video> page and
+     * start the embedded QuickTime player on it. */
+    if (p->cb.video_play && !p->source_mode && r->url && strlen(r->url) >= 7 && au_ieq(r->url, 7, "http://", 7) &&
+        au_mp4_is_video_type(r->content_type, r->url)) {
+        if (p->main_fetch) {
+            const AuPageFetcher *f = p->main_fetch->fetcher;
+            uint32_t fid = p->main_fetch->fid;
+            au_netlog_end(&p->netlog, p->main_fetch->log, AU_NETREC_DONE, NULL, log_ms(p));
+            p->main_fetch->done = true;
+            p->main_fetch = NULL;
+            if (f && f->cancel && fid)
+                f->cancel(f->ctx, fid);
+        }
+        set_str(&p->url, r->url);
+        set_str(&p->content_type, r->content_type ? r->content_type : "video/mp4");
+        if (p->cb.url_changed)
+            p->cb.url_changed(p->cb.ctx, p, p->url);
+        AuBuf b, name;
+        au_buf_init(&b);
+        au_buf_init(&name);
+        if (r->filename && r->filename[0])
+            au_buf_puts(&name, r->filename);
+        else
+            url_file_name(r->url, &name);
+        const char *title = name.len ? au_buf_cstr(&name) : "Video";
+        au_buf_puts(&b, "<!DOCTYPE html><html><head><meta charset=utf-8><title>");
+        html_escape_str(&b, title);
+        au_buf_puts(&b, "</title><style>"
+                        "body{margin:0;background:#111;color:#ddd;font-family:sans-serif;text-align:center}"
+                        ".wrap{max-width:660px;margin:20px auto;padding:0 12px}"
+                        "video{display:block;width:640px;max-width:100%;height:376px;margin:0 auto;background:#000}"
+                        ".meta{margin-top:12px;font-size:12px;color:#999}"
+                        "</style></head><body><div class='wrap'><video controls src=\"");
+        html_escape_str(&b, r->url);
+        au_buf_puts(&b, "\"></video><div class='meta'>");
+        html_escape_str(&b, title);
+        au_buf_puts(&b, " &middot; QuickTime H.264 Stream</div></div></body></html>");
+        load_html_now(p, b.data, b.len, title);
+        AuIRect vrect;
+        if (au_docview_first_video_rect(p->dv, &vrect))
+            p->cb.video_play(p->cb.ctx, p, r->url, vrect);
+        au_buf_free(&b);
+        au_buf_free(&name);
+        return true;
+    }
     if (!p->cb.download || p->source_mode)
         return false;
     char *url = au_strndup(p->url, strlen(p->url));
@@ -4328,6 +4388,8 @@ void au_page_free(AuPage *p)
 {
     if (!p)
         return;
+    if (p->cb.video_stop)
+        p->cb.video_stop(p->cb.ctx, p);
     stop_script(p);
     drop_held(p);
     cancel_all(p);

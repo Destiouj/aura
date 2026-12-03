@@ -1,6 +1,7 @@
 /* The document view: parser, style sheets, images, resolver, layout,
  * painting, input. */
 #include "docview_int.h"
+#include "../media/mp4ref.h"
 #include "../net/cors.h"
 
 #include "../paint/canvas2d.h"
@@ -2484,6 +2485,67 @@ static char *link_url(AuDocView *dv, AuElement *link)
     return href ? au_url_resolve_dup(dv->base, href) : NULL;
 }
 
+/* Resolves the playable URL of a <video> element from its src attribute or
+ * child <source> elements (preferring MP4 / QuickTime sources). */
+static char *video_element_url(AuDocView *dv, AuElement *video)
+{
+    if (!video)
+        return NULL;
+    const char *src = attr(video, "src");
+    if (src && *src)
+        return au_url_resolve_dup(dv->base, src);
+    const char *fallback = NULL;
+    for (AuNode *c = video->node.first_child; c; c = c->next) {
+        if (!au_is_html_element(c, AU_ATOM_source))
+            continue;
+        AuElement *se = au_as_element(c);
+        const char *ss = attr(se, "src");
+        if (!ss || !*ss)
+            continue;
+        const char *st = attr(se, "type");
+        if (au_mp4_is_video_type(st, ss))
+            return au_url_resolve_dup(dv->base, ss);
+        if (!fallback)
+            fallback = ss;
+    }
+    return fallback ? au_url_resolve_dup(dv->base, fallback) : NULL;
+}
+
+static AuElement *find_video_ancestor(AuNode *n)
+{
+    for (AuNode *p = n; p; p = p->parent)
+        if (au_is_html_element(p, AU_ATOM_video))
+            return au_as_element(p);
+    return NULL;
+}
+
+bool au_docview_first_video_rect(AuDocView *dv, AuIRect *out)
+{
+    if (!dv || !dv->doc || !dv->layout || !out)
+        return false;
+    au_docview_update(dv);
+    AuNode *cur = dv->doc->root;
+    while (cur) {
+        if (au_is_html_element(cur, AU_ATOM_video)) {
+            AuRect b;
+            if (au_layout_element_rect(dv->layout, au_as_element(cur), &b)) {
+                *out = (AuIRect){au_f2px(b.x), au_f2px(b.y), au_f2px(b.x + b.w), au_f2px(b.y + b.h)};
+                return true;
+            }
+            return false;
+        }
+        if (cur->first_child) {
+            cur = cur->first_child;
+        } else {
+            while (cur && !cur->next)
+                cur = cur->parent;
+            if (cur)
+                cur = cur->next;
+        }
+    }
+    return false;
+}
+
 void au_dv_clear_hover_link(AuDocView *dv)
 {
     au_free(dv->hover_link);
@@ -2699,6 +2761,22 @@ DV_ENTRY(bool, mouse, (AuDocView * dv, const AuEvent *ev), (dv, ev))
             }
             au_free(url);
             used = true;
+        } else if (follow) {
+            AuElement *vid = find_video_ancestor(r.node);
+            AuDocView *top = au_dv_top(dv);
+            if (vid && top->cb.video_play) {
+                AuRect b;
+                if (au_layout_element_rect(dv->layout, vid, &b)) {
+                    char *vurl = video_element_url(dv, vid);
+                    if (vurl && vurl[0]) {
+                        AuIRect dr = {au_f2px(b.x), au_f2px(b.y), au_f2px(b.x + b.w), au_f2px(b.y + b.h)};
+                        dr = au_docview_rect_to_top(dv, dr);
+                        top->cb.video_play(top->cb.ctx, top, vurl, dr);
+                        used = true;
+                    }
+                    au_free(vurl);
+                }
+            }
         }
         break;
     }

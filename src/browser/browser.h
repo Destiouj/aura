@@ -164,9 +164,14 @@ typedef struct AuBrowserHost {
     void (*notice)(void *ctx, AuBrowserWindow *w, const char *message, const char *detail);
     /* Optional. Puts UTF-8 text on the system clipboard: a page's
      * navigator.clipboard.writeText during a click or key press. Without
-     * it writeText rejects. Last in the struct: some callers fill it in
-     * order. */
+     * it writeText rejects. */
     void (*copy_text)(void *ctx, const char *utf8, size_t len);
+    /* Optional. Embedded native video playback (QuickTime 6 on Mac OS 9):
+     * streams url inside doc_rect (document coordinates relative to page
+     * origin), or stops the active player in w. Keep new callbacks at the
+     * end so positional initializers stay valid. */
+    bool (*video_play)(void *ctx, AuBrowserWindow *w, const char *url, AuIRect doc_rect);
+    void (*video_stop)(void *ctx, AuBrowserWindow *w);
 } AuBrowserHost;
 
 struct AuTab {

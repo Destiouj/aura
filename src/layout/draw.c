@@ -1981,9 +1981,29 @@ static void paint_replaced(PCtx *P, LBlock *b, float ox, float oy)
         }
         break;
     case LR_OTHER:
-        /* A nested document (iframe, frame, object, embed). */
-        if (P->L->env.paint_frame && b->b.node && au_is_element(b->b.node) && cb.w >= 1 && cb.h >= 1)
+        /* A nested document (iframe, frame, object, embed) or a <video> without poster. */
+        if (b->b.node && au_is_html_element(b->b.node, AU_ATOM_video) && cb.w >= 1 && cb.h >= 1) {
+            au_fill_rect(P->c, cb, AU_RGB(0x14, 0x14, 0x14));
+            float dim = l_min(cb.w, cb.h);
+            if (dim >= 28.0f) {
+                float rad = l_min(28.0f, dim * 0.22f);
+                float cx = cb.x + cb.w * 0.5f, cy = cb.y + cb.h * 0.5f;
+                AuRect cr = {cx - rad, cy - rad, rad * 2.0f, rad * 2.0f};
+                AuRadii rr = {rad, rad, rad, rad, rad, rad, rad, rad};
+                au_fill_rounded_rect(P->c, cr, &rr, AU_RGBA(0, 0, 0, 175));
+                float t = rad * 0.45f;
+                AuPath tri;
+                au_path_init(&tri);
+                au_path_move_to(&tri, cx - t * 0.55f, cy - t);
+                au_path_line_to(&tri, cx + t * 1.05f, cy);
+                au_path_line_to(&tri, cx - t * 0.55f, cy + t);
+                au_path_close(&tri);
+                au_fill_path(P->c, &tri, AU_FILL_NONZERO, AU_RGB(0xF5, 0xF5, 0xF5));
+                au_path_free(&tri);
+            }
+        } else if (P->L->env.paint_frame && b->b.node && au_is_element(b->b.node) && cb.w >= 1 && cb.h >= 1) {
             P->L->env.paint_frame(P->L->env.ctx, au_as_element(b->b.node), P->c, cb);
+        }
         break;
     case LR_IMAGE:
         if (r && r->pixels) {
@@ -2036,6 +2056,25 @@ static void paint_replaced(PCtx *P, LBlock *b, float ox, float oy)
             }
             if (crop)
                 au_canvas_clip_pop(P->c);
+            if (b->b.node && au_is_html_element(b->b.node, AU_ATOM_video)) {
+                float dim = l_min(cb.w, cb.h);
+                if (dim >= 28.0f) {
+                    float rad = l_min(28.0f, dim * 0.22f);
+                    float cx = cb.x + cb.w * 0.5f, cy = cb.y + cb.h * 0.5f;
+                    AuRect cr = {cx - rad, cy - rad, rad * 2.0f, rad * 2.0f};
+                    AuRadii rr = {rad, rad, rad, rad, rad, rad, rad, rad};
+                    au_fill_rounded_rect(P->c, cr, &rr, AU_RGBA(0, 0, 0, 175));
+                    float t = rad * 0.45f;
+                    AuPath tri;
+                    au_path_init(&tri);
+                    au_path_move_to(&tri, cx - t * 0.55f, cy - t);
+                    au_path_line_to(&tri, cx + t * 1.05f, cy);
+                    au_path_line_to(&tri, cx - t * 0.55f, cy + t);
+                    au_path_close(&tri);
+                    au_fill_path(P->c, &tri, AU_FILL_NONZERO, AU_RGB(0xF5, 0xF5, 0xF5));
+                    au_path_free(&tri);
+                }
+            }
         } else if (cb.w >= 1 && cb.h >= 1) {
             /* Placeholder: a light frame, and the alt text. */
             float w1[4] = {1, 1, 1, 1};
