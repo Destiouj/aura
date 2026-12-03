@@ -56,3 +56,60 @@ jobs:
               --title "Aura ${VERSION} (${SHORT})" \
               --generate-notes
           fi
+
+  pages:
+    name: Deploy HTTP Download Page
+    needs: ppc
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: artifacts
+          merge-multiple: true
+      - name: Configure Pages
+        uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6.0.0
+      - name: Build plain-HTTP site
+        env:
+          VERSION: ${{ needs.ppc.outputs.version }}
+          SHA: ${{ github.sha }}
+        run: |
+          mkdir -p _site
+          echo "os94ever.arph.org" > _site/CNAME
+          cp "artifacts/Aura-${VERSION}.hqx" "_site/Aura-${VERSION}.hqx"
+          cp "artifacts/Aura-${VERSION}.sea.bin" "_site/Aura-${VERSION}.sea.bin"
+          cp "artifacts/Aura-${VERSION}.hqx" "_site/Aura-latest.hqx"
+          cp "artifacts/Aura-${VERSION}.sea.bin" "_site/Aura-latest.sea.bin"
+          SHORT="${SHA:0:7}"
+          cat > _site/index.html <<EOF
+          <!DOCTYPE HTML PUBLIC "-//W3C//DTD HTML 3.2 Final//EN">
+          <html>
+          <head><title>Aura for Mac OS 9 (HTTP Download)</title></head>
+          <body bgcolor="#FFFFFF" text="#000000">
+          <h1>Aura for Mac OS 9</h1>
+          <p>Latest build: <b>${VERSION}</b> (${SHORT})</p>
+          <p>Plain HTTP downloads for Classic Mac OS 9 browsers (IE 5, Netscape, Classilla):</p>
+          <ul>
+            <li><a href="Aura-latest.hqx"><b>Aura-${VERSION}.hqx</b></a> (BinHex &mdash; expand with StuffIt Expander)</li>
+            <li><a href="Aura-latest.sea.bin"><b>Aura-${VERSION}.sea.bin</b></a> (MacBinary)</li>
+          </ul>
+          <hr>
+          <p><small>QuickTime H.264 streaming requires QuickTime 6.0.3 + H264 Decoder 1.0 + AVCDecLib in System Folder:Extensions.</small></p>
+          </body>
+          </html>
+          EOF
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
+        with:
+          path: _site
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
