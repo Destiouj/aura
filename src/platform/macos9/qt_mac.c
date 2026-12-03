@@ -16,6 +16,9 @@ typedef SInt32 AuQtCompResult;
 
 enum {
     kAuQtNewMovieActive = 1 << 0,
+    kAuQtNewMovieAsyncOK = 1 << 8,
+    kAuQtMovieInDataForkResID = -1,
+    kAuQtLoadStatePlayable = 10000L,
     kAuQtMcTopLeftMovie = 1 << 0,
     kAuQtMcScaleMovieToFit = 1 << 1,
     kAuQtMcActionPlay = 8
@@ -27,6 +30,9 @@ typedef pascal OSErr (*QtOpenMovieFileProc)(const FSSpec *fileSpec, short *resRe
 typedef pascal OSErr (*QtCloseMovieFileProc)(short resRefNum);
 typedef pascal OSErr (*QtNewMovieFromFileProc)(AuQtMovie *theMovie, short resRefNum, short *resId, StringPtr resName,
                                                short newMovieFlags, Boolean *dataRefWasChanged);
+typedef pascal OSErr (*QtNewMovieFromHandleProc)(AuQtMovie *theMovie, Handle h, short newMovieFlags,
+                                                 Boolean *dataRefWasChanged);
+typedef pascal long (*QtGetMovieLoadStateProc)(AuQtMovie theMovie);
 typedef pascal void (*QtDisposeMovieProc)(AuQtMovie theMovie);
 typedef pascal void (*QtSetMovieGWorldProc)(AuQtMovie theMovie, CGrafPtr port, GDHandle gdh);
 typedef pascal void (*QtStopMovieProc)(AuQtMovie theMovie);
@@ -45,6 +51,7 @@ typedef pascal AuQtCompResult (*QtMCDoActionProc)(AuQtMC mc, short action, void 
 static struct {
     bool tried;
     bool ok;
+    long version;
     int active_players;
     uint32_t seq;
     QtEnterMoviesProc EnterMovies;
@@ -52,6 +59,8 @@ static struct {
     QtOpenMovieFileProc OpenMovieFile;
     QtCloseMovieFileProc CloseMovieFile;
     QtNewMovieFromFileProc NewMovieFromFile;
+    QtNewMovieFromHandleProc NewMovieFromHandle;
+    QtGetMovieLoadStateProc GetMovieLoadState;
     QtDisposeMovieProc DisposeMovie;
     QtSetMovieGWorldProc SetMovieGWorld;
     QtStopMovieProc StopMovie;
@@ -86,6 +95,7 @@ void mac_qt_init(void)
     long ver = 0;
     if (Gestalt('qtim', &ver) != noErr || ver == 0)
         return;
+    QT.version = ver;
 
     ConnectionID conn;
     Ptr main_addr = NULL;
@@ -99,6 +109,8 @@ void mac_qt_init(void)
     QT.OpenMovieFile = (QtOpenMovieFileProc)find_sym(conn, (const unsigned char *)"\pOpenMovieFile");
     QT.CloseMovieFile = (QtCloseMovieFileProc)find_sym(conn, (const unsigned char *)"\pCloseMovieFile");
     QT.NewMovieFromFile = (QtNewMovieFromFileProc)find_sym(conn, (const unsigned char *)"\pNewMovieFromFile");
+    QT.NewMovieFromHandle = (QtNewMovieFromHandleProc)find_sym(conn, (const unsigned char *)"\pNewMovieFromHandle");
+    QT.GetMovieLoadState = (QtGetMovieLoadStateProc)find_sym(conn, (const unsigned char *)"\pGetMovieLoadState");
     QT.DisposeMovie = (QtDisposeMovieProc)find_sym(conn, (const unsigned char *)"\pDisposeMovie");
     QT.SetMovieGWorld = (QtSetMovieGWorldProc)find_sym(conn, (const unsigned char *)"\pSetMovieGWorld");
     QT.StopMovie = (QtStopMovieProc)find_sym(conn, (const unsigned char *)"\pStopMovie");
@@ -181,6 +193,7 @@ struct MacQtPlayer {
     /* QuickTime state */
     AuQtMovie movie;
     AuQtMC mc;
+    bool auto_started;
     bool has_tmp_file;
     FSSpec tmp_spec;
 
@@ -465,6 +478,7 @@ static bool write_temp_mov(MacQtPlayer *q, const uint8_t *bytes, size_t len, OSE
     long count = (long)len;
     err = FSWrite(ref, &count, bytes);
     OSErr cerr = FSClose(ref);
+    FlushVol(NULL, vref);
     if (err == noErr)
         err = cerr;
     if (err != noErr || (size_t)count != len) {
@@ -502,33 +516,55 @@ static void open_movie_from_moov(MacQtPlayer *q)
         return;
     }
 
-    OSErr err = noErr;
-    bool wrote = write_temp_mov(q, ref, ref_len, &err);
-    au_free(ref);
-    if (!wrote) {
-        char msg[128];
-        snprintf(msg, sizeof msg, "Cannot write temp .mov (error %d)", (int)err);
-        set_error(q, msg);
-        return;
-    }
-
-    short mref = 0;
-    err = QT.OpenMovieFile(&q->tmp_spec, &mref, fsRdPerm);
-    if (err != noErr) {
-        char msg[128];
-        snprintf(msg, sizeof msg, "QuickTime OpenMovieFile failed (%d)", (int)err);
-        set_error(q, msg);
-        return;
-    }
-
-    short res_id = 0;
+    short flags = (short)(kAuQtNewMovieActive | kAuQtNewMovieAsyncOK);
     Boolean changed = false;
     AuQtMovie movie = NULL;
-    err = QT.NewMovieFromFile(&movie, mref, &res_id, NULL, kAuQtNewMovieActive, &changed);
-    QT.CloseMovieFile(mref);
-    if (err != noErr || !movie) {
+    OSErr err_h = -1;
+    OSErr err_f = -1;
+
+    /* 1. Try NewMovieFromHandle first: feeds the rewritten 'moov' directly
+     *    in memory with newMovieAsyncOK so URL data refs load asynchronously. */
+    if (QT.NewMovieFromHandle) {
+        OSErr herr = noErr;
+        Handle h = TempNewHandle((Size)ref_len, &herr);
+        if (!h || herr != noErr)
+            h = NewHandle((Size)ref_len);
+        if (h) {
+            HLock(h);
+            memcpy(*h, ref, ref_len);
+            HUnlock(h);
+            err_h = QT.NewMovieFromHandle(&movie, h, flags, &changed);
+            DisposeHandle(h);
+            if (err_h != noErr)
+                movie = NULL;
+        }
+    }
+
+    /* 2. Fall back to writing a temp .mov and opening via OpenMovieFile +
+     *    NewMovieFromFile with movieInDataForkResID (-1) and newMovieAsyncOK. */
+    if (!movie) {
+        OSErr werr = noErr;
+        if (write_temp_mov(q, ref, ref_len, &werr)) {
+            short mref = 0;
+            err_f = QT.OpenMovieFile(&q->tmp_spec, &mref, fsRdPerm);
+            if (err_f == noErr) {
+                short res_id = kAuQtMovieInDataForkResID;
+                changed = false;
+                err_f = QT.NewMovieFromFile(&movie, mref, &res_id, NULL, flags, &changed);
+                QT.CloseMovieFile(mref);
+                if (err_f != noErr)
+                    movie = NULL;
+            }
+        } else {
+            err_f = werr;
+        }
+    }
+    au_free(ref);
+
+    if (!movie) {
         char msg[128];
-        snprintf(msg, sizeof msg, "QuickTime could not open movie (%d)", (int)err);
+        snprintf(msg, sizeof msg, "QT open failed H=%d F=%d (qt=%08lx %luB d=%d)", (int)err_h, (int)err_f,
+                 (unsigned long)QT.version, (unsigned long)ref_len, info.dref_count);
         set_error(q, msg);
         return;
     }
@@ -550,13 +586,16 @@ static void open_movie_from_moov(MacQtPlayer *q)
 
     q->movie = movie;
     q->mc = mc;
+    q->auto_started = false;
     q->state = QT_PLAYING;
     q->status_msg[0] = 0;
     set_counted(q, true);
 
     apply_mc_geometry(q, true);
-    if (QT.MCDoAction)
+    if (QT.MCDoAction && (!QT.GetMovieLoadState || QT.GetMovieLoadState(q->movie) >= kAuQtLoadStatePlayable)) {
         QT.MCDoAction(q->mc, kAuQtMcActionPlay, (void *)0x00010000L);
+        q->auto_started = true;
+    }
     if (q->mc_visible)
         QT.MCDraw(q->mc, q->win);
     SetPort(saved);
@@ -726,6 +765,11 @@ void mac_qt_idle(MacQtPlayer *q)
         QT.MCIdle(q->mc);
         if (q->movie && QT.MoviesTask)
             QT.MoviesTask(q->movie, 0);
+        if (!q->auto_started && q->movie && QT.GetMovieLoadState && QT.MCDoAction &&
+            QT.GetMovieLoadState(q->movie) >= kAuQtLoadStatePlayable) {
+            QT.MCDoAction(q->mc, kAuQtMcActionPlay, (void *)0x00010000L);
+            q->auto_started = true;
+        }
         SetPort(saved);
     }
 }
