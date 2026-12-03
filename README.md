@@ -1,8 +1,10 @@
 # Aura
 
-[![CI](https://github.com/matjam/aura/actions/workflows/ci.yml/badge.svg)](https://github.com/matjam/aura/actions/workflows/ci.yml)
-[![Release](https://img.shields.io/github/v/release/matjam/aura)](https://github.com/matjam/aura/releases)
-[![License: MIT](https://img.shields.io/github/license/matjam/aura)](LICENSE)
+[![CI](https://github.com/Destiouj/aura/actions/workflows/ci.yml/badge.svg)](https://github.com/Destiouj/aura/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/Destiouj/aura)](https://github.com/Destiouj/aura/releases)
+[![License: MIT](https://img.shields.io/github/license/Destiouj/aura)](LICENSE)
+
+> **Fork note (`Destiouj/aura`):** Adds embedded QuickTime 6 HTTP MP4/H.264 video streaming on Mac OS 9 (using [smithwicks-red/h264-classic](https://github.com/smithwicks-red/h264-classic)) and publishes plain-HTTP Mac OS 9 downloads at **http://os94ever.arph.org/**. Upstream: [matjam/aura](https://github.com/matjam/aura).
 
 A lightweight web browser for retro computers and legacy operating
 systems, with its engine written from scratch in portable C: HTML parser,
@@ -78,10 +80,23 @@ run on machines with 8 GB or more of RAM, not machines with 256 MB.
 So your mileage may vary. We do as much as we can to optimize for
 memory and CPU, but there is only so much we can do there.
 
+## Video Streaming (Mac OS 9)
+
+This fork embeds QuickTime 6's `MovieController` directly inside Aura's browser window for `http://` MP4/MOV streams and `<video>` elements:
+
+- **Direct `http://` `.mp4` / `.m4v` / `.mov` links:** Fetches only the remote `moov` box (skipping `mdat` via HTTP `Range`), rewrites it into a QuickTime 6 reference movie (`url ` data references + QuickTime v1 `mp4a` `wave`/`esds` audio), and streams inside the tab.
+- **HTML5 `<video>` elements:** Renders a Play overlay on `<video>` boxes and streams inline inside the page when clicked.
+
+**Requirements for H.264 + AAC playback:**
+- **QuickTime 6.0.3** for Mac OS 9 (stock Mac OS 9.2.2 ships with QuickTime 5.0.2, which cannot parse MP4/AAC).
+- **H264-Classic 1.0** (`H264 Decoder 1.0` + `AVCDecLib` placed in `System Folder:Extensions`), available on the plain-HTTP download portal below or from [smithwicks-red/h264-classic](https://github.com/smithwicks-red/h264-classic).
+
 ## Download
 
-Releases are on the [releases page](https://github.com/matjam/aura/releases).
-For Mac OS 9, each has one self-extracting archive in two forms:
+- **Plain HTTP portal (for Classic Mac OS 9 browsers):** **http://os94ever.arph.org/** — hosts the latest Aura `.hqx` / `.sea.bin` builds alongside the `H264-Classic 1.0` setup files over plain `http://` (works in IE 5, Netscape, Classilla, and MacSurf).
+- **GitHub Releases:** [Destiouj/aura releases](https://github.com/Destiouj/aura/releases) (upstream: [matjam/aura](https://github.com/matjam/aura/releases)).
+
+For Mac OS 9, each release has one self-extracting archive in two forms:
 
 - `Aura-VERSION.hqx`, BinHex text, which survives any transfer. Decode it
   on the Mac with StuffIt Expander (part of Mac OS 9).
@@ -133,9 +148,11 @@ Each font's licence is in its folder; `assets/fonts/README.md` lists their
 sources. Pages can also bring their own fonts with `@font-face` (WOFF2,
 WOFF or TrueType, variable fonts included).
 
-## Licence
+## Licence & Credits
 
 Aura's own code is under the MIT licence; see `LICENSE`. QuickJS-ng,
 Mbed TLS (Apache-2.0), the bundled fonts, the root certificates and the Public Suffix
 List keep their own licences: see `third_party/README.md`,
 `assets/fonts/README.md` and Aura's About box.
+
+H.264 QuickTime 6 video support and the `moov` reference-movie / `mp4a` rewriter (`src/media/mp4ref.c`, based on `H264Stream.c` / `MP4Fix.c`) are credited to **Smithwicks** ([smithwicks-red/h264-classic](https://github.com/smithwicks-red/h264-classic) — MIT for `H264Stream`/`MP4Fix`/`H264 Decoder 1.0`, LGPL 2.1+ for `AVCDecLib`).
