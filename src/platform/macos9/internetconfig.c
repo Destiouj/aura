@@ -250,7 +250,7 @@ bool mac_ic_make_default_browser(void)
     ICAppSpec spec;
     memset(&spec, 0, sizeof spec);
     spec.fCreator = 'AURA';
-    memcpy(spec.name, "\pAura", 5);
+    memcpy(spec.name, "\pMilla", 6);
     static const char *const schemes[] = {"http", "https", "file"};
     long err = noErr;
     for (int i = 0; i < 3 && err == noErr; i++) {

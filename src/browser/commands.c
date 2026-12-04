@@ -39,7 +39,7 @@ static const AuCommandInfo commands[AU_CMD_COUNT] = {
                                 AU_MENU_NONE},
     [AU_CMD_UNLOAD_TAB] = {AU_CMD_UNLOAD_TAB, AU_MENU_CONTEXT, "Unload Tab", NOKEY, AU_MENU_NONE},
 
-    [AU_CMD_ABOUT] = {AU_CMD_ABOUT, AU_MENU_APPLICATION, "About Aura...", NOKEY, AU_MENU_NONE},
+    [AU_CMD_ABOUT] = {AU_CMD_ABOUT, AU_MENU_APPLICATION, "About Milla...", NOKEY, AU_MENU_NONE},
 
     [AU_CMD_FILE_NEW_WINDOW] = {AU_CMD_FILE_NEW_WINDOW, AU_MENU_FILE, "New Window", KEY('N'), AU_MENU_NONE},
     [AU_CMD_FILE_NEW_TAB] = {AU_CMD_FILE_NEW_TAB, AU_MENU_FILE, "New Tab", KEY('T'), AU_MENU_NONE},
@@ -133,7 +133,7 @@ static const AuCommand help_items[] = {AU_CMD_HELP_REPORT};
 #define ITEMS(a) a, (int)(sizeof a / sizeof a[0])
 
 static const AuMenuInfo menus[AU_MENU_COUNT] = {
-    [AU_MENU_APPLICATION] = {AU_MENU_APPLICATION, "Aura", ITEMS(app_items), AU_MENU_LIST_NONE},
+    [AU_MENU_APPLICATION] = {AU_MENU_APPLICATION, "Milla", ITEMS(app_items), AU_MENU_LIST_NONE},
     [AU_MENU_FILE] = {AU_MENU_FILE, "File", ITEMS(file_items), AU_MENU_LIST_NONE},
     [AU_MENU_EDIT] = {AU_MENU_EDIT, "Edit", ITEMS(edit_items), AU_MENU_LIST_NONE},
     [AU_MENU_VIEW] = {AU_MENU_VIEW, "View", ITEMS(view_items), AU_MENU_LIST_NONE},

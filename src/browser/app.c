@@ -142,7 +142,7 @@ static void first_bookmarks(AuApp *a)
 {
     AuBookmarks *bm = &a->b->bookmarks;
     AuTime t = (AuTime)au_app_wall_time(a);
-    au_bookmark_add(bm, NULL, NULL, "Aura start page", "about:home", t);
+    au_bookmark_add(bm, NULL, NULL, "Milla start page", "about:home", t);
     AuBookmark *f = au_bookmark_add_folder(bm, NULL, NULL, "Mac OS 9", t);
     au_bookmark_add(bm, f, NULL, "Macintosh Garden", "http://macintoshgarden.org/", t);
     au_bookmark_add(bm, f, NULL, "Mac OS 9 Lives!", "http://macos9lives.com/", t);

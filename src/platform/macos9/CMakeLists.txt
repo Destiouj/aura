@@ -41,16 +41,16 @@ configure_file(aura_vers.r.in ${CMAKE_CURRENT_BINARY_DIR}/aura_vers.r @ONLY)
 add_library(aura_fastmem OBJECT fastmem.c)
 target_compile_options(aura_fastmem PRIVATE -O2 -fno-builtin -fno-tree-loop-distribute-patterns)
 
-add_application(Aura main.c browserwin.c listwin.c devwin.c sysinfo_mac.c prefswin.c storage.c text.c aboutbox.c contextmenu.c internetconfig.c coro_mac.c platform_mac.c clock_mac.c
+add_application(Milla main.c browserwin.c listwin.c devwin.c sysinfo_mac.c prefswin.c storage.c text.c aboutbox.c contextmenu.c internetconfig.c coro_mac.c platform_mac.c clock_mac.c
                 network.c downloads_mac.c net_ot.c entropy.c blocking_mac.c prefs_blocking.c qt_mac.c aura.r aura_icon.r
                 ${CMAKE_CURRENT_BINARY_DIR}/aura_vers.r
                 CREATOR AURA)
-target_sources(Aura PRIVATE $<TARGET_OBJECTS:aura_fastmem>)
-target_include_directories(Aura PRIVATE ${CMAKE_SOURCE_DIR}/src)
-target_compile_options(Aura PRIVATE -O2)
+target_sources(Milla PRIVATE $<TARGET_OBJECTS:aura_fastmem>)
+target_include_directories(Milla PRIVATE ${CMAKE_SOURCE_DIR}/src)
+target_compile_options(Milla PRIVATE -O2)
 # The shell's blocks live as long as the application (src/core/core.h, "Zones").
-target_compile_definitions(Aura PRIVATE AU_HEAP_ZONE=1)
-target_link_libraries(Aura aura_engine AppearanceLib OpenTransportLib OpenTptInternetLib ThreadsLib m)
+target_compile_definitions(Milla PRIVATE AU_HEAP_ZONE=1)
+target_link_libraries(Milla aura_engine AppearanceLib OpenTransportLib OpenTptInternetLib ThreadsLib m)
 add_subdirectory(nettest)
 add_subdirectory(jstest)
 add_subdirectory(sea)

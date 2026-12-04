@@ -47,7 +47,7 @@
 #include "browser.h"
 #include "../net/net.h"
 
-#define AU_APP_FILE_PREFS "Aura Preferences"
+#define AU_APP_FILE_PREFS "Milla Preferences"
 #define AU_APP_FILE_BOOKMARKS "Bookmarks.html"
 #define AU_APP_FILE_HISTORY "History"
 #define AU_APP_FILE_SESSION "Session"

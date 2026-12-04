@@ -16,9 +16,9 @@ enum { A_OK = 1, A_LICENCES, A_ICON, A_HEAD, A_LINK, A_INFO };
 enum { kAboutDialog = 202, kIconFamily = 128 };
 
 static const char *const quips[] = {
-    "The kookaburra laughs at 1 GHz.",
+    "Milla laughs at 1 GHz.",
     "Bringing the modern web to Macs older than some of the people who write it.",
-    "Kookaburras eat snakes. Aura eats JavaScript.",
+    "Milla eats JavaScript for breakfast.",
     "Best viewed on a Mac with handles.",
     "Rendering the web one pixel at a time, which is how it was always done.",
     "No megabytes were wasted in the making of this browser. Well, a few.",
@@ -83,7 +83,7 @@ static pascal void draw_head(DialogPtr d, short item)
     item_rect(d, item, &r);
     EraseRect(&r);
     set_text(systemFont, 24, bold, 0);
-    draw_line("Aura", r.left, (short)(r.top + 24));
+    draw_line("Milla", r.left, (short)(r.top + 24));
     char ver[80];
     snprintf(ver, sizeof ver, "Version %s", au_build_identity());
     set_text(applFont, 10, normal, 0x6000);
@@ -104,7 +104,7 @@ static pascal void draw_link(DialogPtr d, short item)
     TextSize(12);
     TextFace(underline);
     RGBForeColor(&blue);
-    draw_line("github.com/matjam/aura", r.left, (short)(r.top + 12));
+    draw_line("github.com/Destiouj/aura", r.left, (short)(r.top + 12));
     set_text(systemFont, 12, normal, 0);
 }
 
@@ -120,7 +120,7 @@ static pascal void draw_info(DialogPtr d, short item)
     LineTo(r.right, r.top);
 
     set_text(applFont, 12, normal, 0);
-    draw_line("Written by " AU_AUTHOR ", with help from Claude.", r.left, (short)(r.top + 20));
+    draw_line("Based on Aura by " AU_AUTHOR ".", r.left, (short)(r.top + 20));
     set_text(applFont, 10, normal, 0x3000);
     Rect t = {(short)(r.top + 28), r.left, (short)(r.top + 56), r.right};
     draw_wrapped(libs, &t);

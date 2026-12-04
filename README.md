@@ -1,10 +1,10 @@
-# Aura
+# Milla
 
 [![CI](https://github.com/Destiouj/aura/actions/workflows/ci.yml/badge.svg)](https://github.com/Destiouj/aura/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/Destiouj/aura)](https://github.com/Destiouj/aura/releases)
 [![License: MIT](https://img.shields.io/github/license/Destiouj/aura)](LICENSE)
 
-> **Fork note (`Destiouj/aura`):** Adds embedded QuickTime 6 HTTP MP4/H.264 video streaming on Mac OS 9 (using [smithwicks-red/h264-classic](https://github.com/smithwicks-red/h264-classic)) and publishes plain-HTTP Mac OS 9 downloads at **http://os94ever.arph.org/**. Upstream: [matjam/aura](https://github.com/matjam/aura).
+> **Fork note (`Destiouj/aura`):** **Milla** is a fork of [matjam/aura](https://github.com/matjam/aura) for Mac OS 9 that adds embedded QuickTime 6 HTTP MP4/H.264/AAC video streaming (using [smithwicks-red/h264-classic](https://github.com/smithwicks-red/h264-classic)) and publishes plain-HTTP Mac OS 9 downloads at **http://os94ever.arph.org/**.
 
 A lightweight web browser for retro computers and legacy operating
 systems, with its engine written from scratch in portable C: HTML parser,
@@ -82,9 +82,9 @@ memory and CPU, but there is only so much we can do there.
 
 ## Video Streaming (Mac OS 9)
 
-This fork embeds QuickTime 6's `MovieController` directly inside Aura's browser window for `http://` MP4/MOV streams and `<video>` elements:
+Milla embeds QuickTime 6's `MovieController` directly inside the browser window for `http://` MP4/MOV/M4A streams and `<video>` elements:
 
-- **Direct `http://` `.mp4` / `.m4v` / `.mov` links:** Fetches only the remote `moov` box (skipping `mdat` via HTTP `Range`), rewrites it into a QuickTime 6 reference movie (`url ` data references + QuickTime v1 `mp4a` `wave`/`esds` audio), and streams inside the tab.
+- **Direct `http://` `.mp4` / `.m4v` / `.mov` / `.m4a` links:** Fetches only the remote `moov` box (skipping `mdat` via HTTP `Range`), rewrites it into a QuickTime 6 reference movie (`url ` data references + QuickTime v1 `mp4a` `wave`/`esds` audio, with explicit HE-AAC downgraded to its AAC-LC core), and streams inside the tab.
 - **HTML5 `<video>` elements:** Renders a Play overlay on `<video>` boxes and streams inline inside the page when clicked.
 
 **Requirements for H.264 + AAC playback:**
@@ -93,21 +93,21 @@ This fork embeds QuickTime 6's `MovieController` directly inside Aura's browser 
 
 ## Download
 
-- **Plain HTTP portal (for Classic Mac OS 9 browsers):** **http://os94ever.arph.org/** — hosts the latest Aura `.hqx` / `.sea.bin` builds alongside the `H264-Classic 1.0` setup files over plain `http://` (works in IE 5, Netscape, Classilla, and MacSurf).
+- **Plain HTTP portal (for Classic Mac OS 9 browsers):** **http://os94ever.arph.org/** — hosts the latest Milla `.hqx` / `.sea.bin` builds alongside the `H264-Classic 1.0` setup files over plain `http://` (works in IE 5, Netscape, Classilla, and MacSurf).
 - **GitHub Releases:** [Destiouj/aura releases](https://github.com/Destiouj/aura/releases) (upstream: [matjam/aura](https://github.com/matjam/aura/releases)).
 
 For Mac OS 9, each release has one self-extracting archive in two forms:
 
-- `Aura-VERSION.hqx`, BinHex text, which survives any transfer. Decode it
+- `Milla-VERSION.hqx`, BinHex text, which survives any transfer. Decode it
   on the Mac with StuffIt Expander (part of Mac OS 9).
-- `Aura-VERSION.sea.bin`, MacBinary, for tools that keep resource forks.
+- `Milla-VERSION.sea.bin`, MacBinary, for tools that keep resource forks.
 
-Either gives the application "Aura VERSION Installer". Open it on Mac OS
-9.1 to 9.2.2 and choose where the Aura folder goes. The folder holds
-Aura, its fonts, the root certificates and the licences (Aura's own is
+Either gives the application "Milla VERSION Installer". Open it on Mac OS
+9.1 to 9.2.2 and choose where the Milla folder goes. The folder holds
+Milla, its fonts, the root certificates and the licences (Milla's own is
 MIT, in `Licences`). The fonts cover Chinese, Japanese and Korean text. The build of every
 commit is attached to its
-[CI run](https://github.com/matjam/aura/actions/workflows/ci.yml) in the
+[CI run](https://github.com/Destiouj/aura/actions/workflows/ci.yml) in the
 same two forms.
 
 For Linux, each release has a `.deb` and an AppImage. Both need GTK 4.12
@@ -134,11 +134,11 @@ and `CLAUDE.md` names the document for each part of the code.
 `docs/porting.md` describes how Aura is divided between the shared engine
 and each platform, for anyone adding a port.
 
-The build leaves the application in `build/ppc/dist/Aura`, beside a
+The build leaves the application in `build/ppc/dist/Milla`, beside a
 `Fonts` folder, a `Licences` folder and `aura-roots`, the certificate
 authorities HTTPS trusts (Mozilla's root set), and packs that folder as
-`build/ppc/dist/Aura-VERSION.hqx` and `Aura-VERSION.sea.bin`. Keep the
-folder's files together; without `aura-roots` no HTTPS site loads. Aura needs Open Transport with TCP/IP
+`build/ppc/dist/Milla-VERSION.hqx` and `Milla-VERSION.sea.bin`. Keep the
+folder's files together; without `aura-roots` no HTTPS site loads. Milla needs Open Transport with TCP/IP
 configured. In the fonts folder: Aura draws pages with your
 system's fonts first and uses these open source fonts (Liberation-based
 Aura Sans, Serif and Mono, Inter, DejaVu Sans, Noto Sans SC and KR for

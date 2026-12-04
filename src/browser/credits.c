@@ -47,22 +47,22 @@ const AuCredit au_credits[] = {
      "distributed on an \"AS IS\" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or "
      "implied. See the License for the specific language governing permissions and limitations under the "
      "License.\n"
-     "Mbed TLS is offered under the Apache License 2.0 or the GNU General Public License 2.0 or later; Aura "
-     "uses it under the Apache License 2.0. Aura builds the unmodified library sources with its own "
+     "Mbed TLS is offered under the Apache License 2.0 or the GNU General Public License 2.0 or later; Milla "
+     "uses it under the Apache License 2.0. Milla builds the unmodified library sources with its own "
      "configuration."},
     {AU_CREDIT_DATA, "Mozilla's root certificates", "The certificate authorities https: trusts (the aura-roots file)",
      "Mozilla's root store (NSS certdata.txt) as published by the curl project, https://curl.se/ca/cacert.pem.",
      "Mozilla Public License 2.0", NULL,
      "This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0. If a copy of the MPL "
      "was not distributed with this file, You can obtain one at https://mozilla.org/MPL/2.0/.\n"
-     "Aura carries the certificates in its own binary form. The source form is available from "
+     "Milla carries the certificates in its own binary form. The source form is available from "
      "https://hg.mozilla.org/projects/nss (lib/ckfw/builtins/certdata.txt) and https://curl.se/ca/cacert.pem."},
     {AU_CREDIT_DATA, "The Public Suffix List", "Which domains may share cookies, and the sites in the cookie manager",
      "Maintained by the Public Suffix List community, https://publicsuffix.org/.", "Mozilla Public License 2.0",
      NULL,
      "This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0. If a copy of the MPL "
      "was not distributed with this file, You can obtain one at https://mozilla.org/MPL/2.0/.\n"
-     "Aura carries the list compiled into a table. The source form is available from "
+     "Milla carries the list compiled into a table. The source form is available from "
      "https://publicsuffix.org/list/public_suffix_list.dat."},
     {AU_CREDIT_DATA, "The Brotli dictionary (libbrotlicommon 1.2.0)", "Decoding Brotli-compressed pages",
      "Copyright (c) 2009, 2010, 2013-2016 by the Brotli Authors.", "MIT licence", NULL,
@@ -78,13 +78,13 @@ const AuCredit au_credits[] = {
      "EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER "
      "IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE "
      "USE OR OTHER DEALINGS IN THE SOFTWARE."},
-    {AU_CREDIT_DATA, "Blocklists (downloaded, not part of Aura)",
+    {AU_CREDIT_DATA, "Blocklists (downloaded, not part of Milla)",
      "Content blocking: the lists turned on in Preferences, Blocking",
      "HaGeZi's DNS Blocklists, https://github.com/hagezi/dns-blocklists, and any list added by its address.",
      "Each list's own licence (HaGeZi's lists: GNU General Public License 3.0)", NULL,
-     "Aura contains no blocklist and distributes none. It downloads the lists you turn on from their publishers "
+     "Milla contains no blocklist and distributes none. It downloads the lists you turn on from their publishers "
      "to this Macintosh, under each list's own licence, and keeps a compiled copy for its own use in the "
-     "Blocklists folder of the Aura preferences folder. The lists are not part of Aura."},
+     "Blocklists folder of the Milla preferences folder. The lists are not part of Milla."},
 };
 
 const size_t au_ncredits = sizeof au_credits / sizeof au_credits[0];

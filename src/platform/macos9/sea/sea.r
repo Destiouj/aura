@@ -83,5 +83,5 @@ resource 'FREF' (128) {
 };
 
 data 'AuSX' (0, "Owner resource") {
-	$"0E 41 75 72 61 20 49 6E 73 74 61 6C 6C 65 72"   /* "Aura Installer" */
+	$"0F 4D 69 6C 6C 61 20 49 6E 73 74 61 6C 6C 65 72"   /* "Milla Installer" */
 };

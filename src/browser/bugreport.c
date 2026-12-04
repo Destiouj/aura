@@ -438,7 +438,7 @@ void au_bugreport_build(const AuBugReport *in, AuBuf *out)
     }
 
     /* 1. For the person to fill in. */
-    au_buf_puts(out, "<!-- Made by Aura (Help > Report a Problem). Fill in the first three sections; "
+    au_buf_puts(out, "<!-- Made by Milla (Help > Report a Problem). Fill in the first three sections; "
                      "you can edit or remove anything below them. -->\n");
     heading(out, "What I did");
     au_buf_puts(out, "(the steps, one per line)\n");
@@ -448,7 +448,7 @@ void au_bugreport_build(const AuBugReport *in, AuBuf *out)
     au_buf_puts(out, "(what you saw; a screenshot or a photo of the screen helps)\n");
 
     /* 2. The version. */
-    heading(out, "Aura");
+    heading(out, "Milla");
     au_report_kv(&b, "Version", "%s", au_build_identity());
     au_report_kv(&b, "Built from", "the commit of %s", au_build_date());
     fenced(out, &b);
@@ -461,7 +461,7 @@ void au_bugreport_build(const AuBugReport *in, AuBuf *out)
     fenced(out, &b);
 
     /* 4. Aura's state. */
-    heading(out, "Aura's state");
+    heading(out, "Milla's state");
     au_sysinfo_state(sys, in->browser, in->host, &b);
     fenced(out, &b);
 
@@ -553,7 +553,7 @@ void au_bugreport_build(const AuBugReport *in, AuBuf *out)
 
     au_buf_puts(out, "\n---\n");
     au_buf_printf(out,
-                  "Left out by Aura: cookies, request and response headers, request bodies and form data, history, "
+                  "Left out by Milla: cookies, request and response headers, request bodies and form data, history, "
                   "bookmarks, the home page and paths on the disk. In addresses, user names and passwords are "
                   "removed, a query string or fragment longer than %d characters is cut there with \"...\", and a "
                   "file: address keeps only its file name.%s\n",

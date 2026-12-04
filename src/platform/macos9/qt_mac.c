@@ -450,7 +450,7 @@ static bool write_temp_mov(MacQtPlayer *q, const uint8_t *bytes, size_t len, OSE
 
     char cname[32];
     QT.seq++;
-    snprintf(cname, sizeof cname, "AuraVid%lu.mov", (unsigned long)QT.seq);
+    snprintf(cname, sizeof cname, "MillaVid%lu.mov", (unsigned long)QT.seq);
     Str255 pname;
     mac_pstr(cname, pname);
 

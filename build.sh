@@ -47,25 +47,25 @@ ppc() {
     # with no desktop database (the disc guest-push.sh makes) it shows the
     # icon only from a custom icon: the 'icns' at ID -16455 that
     # tools/make-icon.py --custom-icon writes, plus hasCustomIcon.
-    python3 tools/finder-flags.py --bundle --custom-icon build/ppc/src/platform/macos9/Aura.bin
+    python3 tools/finder-flags.py --bundle --custom-icon build/ppc/src/platform/macos9/Milla.bin
     dist
     sea
 }
 
-# The distributable folder, build/ppc/dist/Aura: the application (as
+# The distributable folder, build/ppc/dist/Milla: the application (as
 # MacBinary) beside its Fonts folder (the bundled fonts, their licences
 # and fonts.idx) and the root certificate store, aura-roots (Mozilla's
 # root set from assets/net/aura-roots.bin, without the extension so that
 # guest-push.sh does not take it for MacBinary). To push it to the guest:
-#   tools/guest-push.sh -n AuraTest build/ppc/dist/Aura/*
+#   tools/guest-push.sh -n MillaTest build/ppc/dist/Milla/*
 dist() {
-    d=build/ppc/dist/Aura
+    d=build/ppc/dist/Milla
     rm -rf "$d"
     mkdir -p "$d/Fonts"
-    cp build/ppc/src/platform/macos9/Aura.bin "$d/"
+    cp build/ppc/src/platform/macos9/Milla.bin "$d/"
     cp assets/net/aura-roots.bin "$d/aura-roots"
     mkdir -p "$d/Licences"
-    cp LICENSE "$d/Licences/Aura.txt"
+    cp LICENSE "$d/Licences/Milla.txt"
     cp third_party/mbedtls/LICENSE "$d/Licences/MbedTLS.txt"
     cp third_party/quickjs/LICENSE "$d/Licences/QuickJS-ng.txt"
     for fam in assets/fonts/*/; do
@@ -76,16 +76,16 @@ dist() {
 }
 
 # The self-extracting archive of the distributable folder, in two forms:
-# build/ppc/dist/Aura-VERSION.sea.bin (MacBinary) and Aura-VERSION.hqx
+# build/ppc/dist/Milla-VERSION.sea.bin (MacBinary) and Milla-VERSION.hqx
 # (BinHex 4.0, plain text). Opened on Mac OS 9, it asks where to put the
-# Aura folder and writes it there (src/platform/macos9/sea). Every date in
+# Milla folder and writes it there (src/platform/macos9/sea). Every date in
 # it is the last commit's, or SOURCE_DATE_EPOCH when that is set, so the
 # same commit gives the same files.
 sea() {
     v=$(tools/version.sh)
-    out=build/ppc/dist/Aura-$v
+    out=build/ppc/dist/Milla-$v
     date=${SOURCE_DATE_EPOCH:-$(git log -1 --format=%ct 2>/dev/null || date +%s)}
-    python3 tools/make-sea.py --date "$date" build/ppc/dist/Aura "$out.sea.bin"
+    python3 tools/make-sea.py --date "$date" build/ppc/dist/Milla "$out.sea.bin"
     python3 tools/binhex.py "$out.sea.bin" "$out.hqx"
     python3 tools/binhex.py --compare "$out.hqx" "$out.sea.bin"
 }

@@ -75,7 +75,7 @@ resource 'DITL' (130) {
 	{
 		{78, 278, 98, 346}, Button { enabled, "Quit" };
 		{12, 70, 70, 346}, StaticText { disabled,
-			"Aura ran out of memory (^0 bytes requested) and has to quit. "
+			"Milla ran out of memory (^0 bytes requested) and has to quit. "
 			"Give it a larger partition in the Finder's Get Info window." }
 	}
 };
@@ -116,7 +116,7 @@ resource 'DITL' (133) {
 		{88, 278, 108, 366}, Button { enabled, "Restore" };
 		{88, 156, 108, 266}, Button { enabled, "Don't Restore" };
 		{12, 70, 80, 366}, StaticText { disabled,
-			"Aura did not quit normally last time. Restore the windows and tabs "
+			"Milla did not quit normally last time. Restore the windows and tabs "
 			"that were open?" }
 	}
 };
@@ -139,7 +139,7 @@ resource 'DITL' (134) {
 		{98, 196, 118, 284}, Button { enabled, "Cancel" };
 		{12, 70, 90, 386}, StaticText { disabled,
 			"\"^0\" looks like an application or installer. Download it anyway? "
-			"Aura saves it in the download folder and never opens it." }
+			"Milla saves it in the download folder and never opens it." }
 	}
 };
 
@@ -222,7 +222,7 @@ resource 'DITL' (200) {
  * version, tagline), the home page link, and the facts and the quip. The
  * icon and the link are enabled user items, so a click on them returns. */
 resource 'DLOG' (202) {
-	{0, 0, 300, 460}, movableDBoxProc, invisible, noGoAway, 0, 202, "About Aura",
+	{0, 0, 300, 460}, movableDBoxProc, invisible, noGoAway, 0, 202, "About Milla",
 	alertPositionMainScreen
 };
 
@@ -286,5 +286,5 @@ resource 'FREF' (130) {
 };
 
 data 'AURA' (0) {
-	$"04 41 75 72 61"
+	$"05 4D 69 6C 6C 61"
 };

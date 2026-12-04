@@ -66,7 +66,7 @@ void au_scene_draw(AuCanvas *c, AuFontSet *fonts, int width, int height, int scr
     au_gradient_add_stop(&g, 0, AU_RGB(32, 60, 120));
     au_gradient_add_stop(&g, 1, AU_RGB(120, 40, 110));
     au_fill_rect_gradient(c, band, &g);
-    text(c, sans_bold, 30, 16, 38, "Aura", AU_RGB(255, 255, 255));
+    text(c, sans_bold, 30, 16, 38, "Milla", AU_RGB(255, 255, 255));
     text(c, sans, 13, 104, 36, "paint and font test scene", AU_RGBA(255, 255, 255, 210));
 
     /* Text at several sizes and families. */

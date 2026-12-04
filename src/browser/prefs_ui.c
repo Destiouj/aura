@@ -25,7 +25,7 @@ static const char *const image_colors_choices[] = {"Same as the screen", "Millio
 static const char *const memory_choices[] = {"Automatic", "Custom", "Unlimited", NULL};
 static const char *const cookie_choices[] = {"Accept all", "Same-site only", "Block all", NULL};
 static const char *const update_choices[] = {"Every day", "Every week", "Never", NULL};
-static const char *const identify_choices[] = {"Aura", "Chrome", "Safari", "Firefox", "Custom", NULL};
+static const char *const identify_choices[] = {"Milla", "Chrome", "Safari", "Firefox", "Custom", NULL};
 static const char *const ua_os_choices[] = {"This computer", "Mac OS 9", "Mac OS X 10.5", "macOS", "Windows", "Linux",
                                             NULL};
 static const char *const ua_cpu_choices[] = {"This computer", "PowerPC", "x86-64 (Intel)", "ARM", NULL};
@@ -64,7 +64,7 @@ static const AuPrefDesc descs[AU_PREF_COUNT] = {
     /* General */
     D_TEXT(HOME_PAGE, GENERAL, "home_page", "Home page:", home_page),
     D_ACTION(USE_CURRENT_PAGE, GENERAL, "Use Current Page", 0),
-    D_CHOICE(STARTUP, GENERAL, AU_PREF_CHOICE, "startup", "When Aura starts:", startup_choices, 0, startup),
+    D_CHOICE(STARTUP, GENERAL, AU_PREF_CHOICE, "startup", "When Milla starts:", startup_choices, 0, startup),
     D_CHOICE(TAB_POSITION, GENERAL, AU_PREF_RADIO, "tabs.position", "Tabs:", tab_choices, AU_PREF_LIVE, tab_position),
     D_CHOICE(APPEARANCE, GENERAL, AU_PREF_CHOICE, "appearance.color_scheme", "Appearance:", appearance_choices,
              AU_PREF_LIVE, color_scheme),
@@ -74,7 +74,7 @@ static const AuPrefDesc descs[AU_PREF_COUNT] = {
          "words."),
     D_CHECK_CAP(EXTERNAL_NEW_WINDOW, GENERAL, "links.external_new_window", "Links from other applications:",
               "Open in a new window (else in a new tab)", external_new_window),
-    D_ACTION(DEFAULT_BROWSER, GENERAL, "Make Aura the Default Browser", AU_PREF_STATUS),
+    D_ACTION(DEFAULT_BROWSER, GENERAL, "Make Milla the Default Browser", AU_PREF_STATUS),
     /* Fonts */
     D_FONT(FONT_SERIF, "fonts.serif", "Serif:", font_serif),
     D_FONT(FONT_SANS, "fonts.sans_serif", "Sans-serif:", font_sans),
@@ -691,7 +691,7 @@ void au_prefs_edit_text(const AuPrefsEdit *e, AuPrefId id, AuBuf *out)
         if (e->host.default_browser == AU_DEFAULT_BROWSER_UNAVAILABLE)
             au_buf_printf(out, "%s is not available.", or_default(e->host.settings_name, "The system setting"));
         else if (e->host.default_browser == AU_DEFAULT_BROWSER_YES)
-            au_buf_puts(out, "Aura is the default.");
+            au_buf_puts(out, "Milla is the default.");
         return;
     case AU_PREF_DOWNLOAD_FOLDER_NOTE: {
         const char *example = or_default(e->host.folder_example, "a full path");

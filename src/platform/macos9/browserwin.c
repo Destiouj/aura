@@ -1535,7 +1535,7 @@ BrowserWin *browserwin_new(const char *url, const AuSessionWindow *sw)
     b->base.edit = bw_edit;
     Rect wr;
     SetRect(&wr, (short)x, (short)y, (short)(x + cw), (short)(y + ch));
-    WindowPtr w = NewCWindow(NULL, &wr, (ConstStr255Param) "\pAura", false, kZoomDocProc, (WindowPtr)-1, true,
+    WindowPtr w = NewCWindow(NULL, &wr, (ConstStr255Param) "\pMilla", false, kZoomDocProc, (WindowPtr)-1, true,
                              (long)b);
     if (!w)
         mac_out_of_memory(sizeof(WindowRecord));

@@ -67,7 +67,7 @@ static bool ensure_ot(void)
     }
     if (err == 1)
         snprintf(N.offline, sizeof N.offline,
-                 "Open Transport and its TCP/IP stack are not installed on this Macintosh, so Aura cannot reach "
+                 "Open Transport and its TCP/IP stack are not installed on this Macintosh, so Milla cannot reach "
                  "the network.");
     else
         snprintf(N.offline, sizeof N.offline,

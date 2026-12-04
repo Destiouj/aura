@@ -45,15 +45,15 @@ jobs:
         run: |
           SHORT="${SHA:0:7}"
           TAG="v${VERSION}"
-          HQX="artifacts/Aura-${VERSION}.hqx"
-          SEA="artifacts/Aura-${VERSION}.sea.bin"
+          HQX="artifacts/Milla-${VERSION}.hqx"
+          SEA="artifacts/Milla-${VERSION}.sea.bin"
           if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             gh release upload "$TAG" "$HQX" "$SEA" --repo "$GITHUB_REPOSITORY" --clobber
           else
             gh release create "$TAG" "$HQX" "$SEA" \
               --repo "$GITHUB_REPOSITORY" \
               --target "$SHA" \
-              --title "Aura ${VERSION} (${SHORT})" \
+              --title "Milla ${VERSION} (${SHORT})" \
               --generate-notes
           fi
 
@@ -85,8 +85,8 @@ jobs:
           mkdir -p _site/files _site/setup _site/tmp-h264
           echo "os94ever.arph.org" > _site/CNAME
 
-          cp "artifacts/Aura-${VERSION}.hqx" "_site/files/Aura-${VERSION}.hqx"
-          cp "artifacts/Aura-${VERSION}.sea.bin" "_site/files/Aura-${VERSION}.sea.bin"
+          cp "artifacts/Milla-${VERSION}.hqx" "_site/files/Milla-${VERSION}.hqx"
+          cp "artifacts/Milla-${VERSION}.sea.bin" "_site/files/Milla-${VERSION}.sea.bin"
 
           curl -fsSL -o _site/tmp-h264/H264-Classic-1.0.zip \
             "https://github.com/smithwicks-red/h264-classic/releases/download/v1.0/H264-Classic-1.0.zip"
@@ -115,12 +115,12 @@ jobs:
               <th align="left">Downloads</th>
             </tr>
             <tr>
-              <td valign="top"><b>Aura</b></td>
+              <td valign="top"><b>Milla</b></td>
               <td valign="top">${VERSION}<br><font size="-1">(${SHORT})</font></td>
-              <td valign="top">Modern web browser for Mac OS 9.1&ndash;9.2.2 (PowerPC) with native TLS 1.3, QuickJS-ng JavaScript, CSS3/Grid/Flexbox, tracker blocking, and embedded QuickTime 6 HTTP MP4/H.264 video streaming (using reference-movie rewriting from <a href="https://github.com/smithwicks-red/h264-classic">h264-classic</a>).</td>
+              <td valign="top">Modern web browser for Mac OS 9.1&ndash;9.2.2 (PowerPC), forked from <a href="https://github.com/matjam/aura">Aura</a>, with native TLS 1.3, QuickJS-ng JavaScript, CSS3/Grid/Flexbox, tracker blocking, and embedded QuickTime 6 HTTP MP4/H.264 video streaming (using reference-movie rewriting from <a href="https://github.com/smithwicks-red/h264-classic">h264-classic</a>).</td>
               <td valign="top" nowrap>
-                <a href="files/Aura-${VERSION}.hqx"><b>Aura-${VERSION}.hqx</b></a> (BinHex)<br>
-                <a href="files/Aura-${VERSION}.sea.bin"><b>Aura-${VERSION}.sea.bin</b></a> (MacBinary)
+                <a href="files/Milla-${VERSION}.hqx"><b>Milla-${VERSION}.hqx</b></a> (BinHex)<br>
+                <a href="files/Milla-${VERSION}.sea.bin"><b>Milla-${VERSION}.sea.bin</b></a> (MacBinary)
               </td>
             </tr>
           </table>
@@ -144,7 +144,7 @@ jobs:
             </tr>
             <tr>
               <td valign="top"><b>3. H264-Classic 1.0</b><br><font size="-1">by <a href="https://github.com/smithwicks-red/h264-classic">Smithwicks</a></font></td>
-              <td valign="top">Playing H.264 video in QuickTime 6 &amp; Aura</td>
+              <td valign="top">Playing H.264 video in QuickTime 6 &amp; Milla</td>
               <td valign="top">
                 Expand both files and place them in <b>System Folder:Extensions</b>, then restart:<br>
                 &bull; <a href="setup/H264_Decoder_1.0.hqx"><b>H264_Decoder_1.0.hqx</b></a> (QuickTime 6 decompressor component)<br>
@@ -153,12 +153,12 @@ jobs:
               </td>
             </tr>
             <tr>
-              <td valign="top"><b>4. Aura Memory &amp; OS</b></td>
-              <td valign="top">Running Aura cleanly</td>
+              <td valign="top"><b>4. Milla Memory &amp; OS</b></td>
+              <td valign="top">Running Milla cleanly</td>
               <td valign="top">
                 &bull; Mac OS 9.1 to 9.2.2 on PowerPC with Open Transport TCP/IP configured.<br>
-                &bull; Open <b>Aura</b> installer (<code>Aura-${VERSION}.hqx</code>) and keep <code>Aura</code>, <code>Fonts</code>, <code>Licences</code>, and <code>aura-roots</code> in the same folder.<br>
-                &bull; In Finder: select <b>Aura &rarr; File &rarr; Get Info &rarr; Memory</b> and raise Preferred Size (e.g. <b>32768 K</b> or <b>65536 K</b>) if streaming H.264 video.
+                &bull; Open <b>Milla</b> installer (<code>Milla-${VERSION}.hqx</code>) and keep <code>Milla</code>, <code>Fonts</code>, <code>Licences</code>, and <code>aura-roots</code> in the same folder.<br>
+                &bull; In Finder: select <b>Milla &rarr; File &rarr; Get Info &rarr; Memory</b> and raise Preferred Size (e.g. <b>32768 K</b> or <b>65536 K</b>) if streaming H.264 video.
               </td>
             </tr>
           </table>

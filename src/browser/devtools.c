@@ -207,7 +207,7 @@ void au_dev_perf_report(AuPage *p, const AuDevHostInfo *h, uint32_t now_ms, AuBu
     if (h && h->machine && h->machine[0])
         au_report_kv(out, "Machine", "%s", h->machine);
     if (h && h->build && h->build[0])
-        au_report_kv(out, "Aura", "%s", h->build);
+        au_report_kv(out, "Milla", "%s", h->build);
 
     /* The numbers a person wants first. */
     au_report_heading(out, "Summary");
@@ -334,7 +334,7 @@ void au_dev_perf_report(AuPage *p, const AuDevHostInfo *h, uint32_t now_ms, AuBu
         /* What the allocator took from temporary memory because the heap
          * was short. */
         if (h->temp_used_kb)
-            mem_row(out, "  taken by Aura", h->temp_used_kb, 0, "of temporary memory, for the heap");
+            mem_row(out, "  taken by Milla", h->temp_used_kb, 0, "of temporary memory, for the heap");
         /* The blocks that outlive pages (network, cache, fonts, atoms),
          * kept out of the heap's free space. */
         if (h->long_kb) {

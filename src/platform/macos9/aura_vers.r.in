@@ -5,5 +5,5 @@
 resource 'vers' (1) {
 	0x@AURA_VERS_MAJOR@, 0x@AURA_VERS_MINOR@, @AURA_VERS_STAGE@, 0x00, verUS,
 	"@AURA_VERSION@",
-	"@AURA_VERSION@, Aura with its page engine"
+	"@AURA_VERSION@, Milla browser"
 };

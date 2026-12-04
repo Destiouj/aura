@@ -194,7 +194,7 @@ static void open_window(void)
     short left = (short)((r.left + r.right - w) / 2);
     short top = (short)(r.top + (r.bottom - r.top - h) / 3);
     SetRect(&r, left, top, left + w, top + h);
-    g_window = NewWindow(NULL, &r, P("\pAura Installer"), true, movableDBoxProc, (WindowPtr)-1, false, 0);
+    g_window = NewWindow(NULL, &r, P("\pMilla Installer"), true, movableDBoxProc, (WindowPtr)-1, false, 0);
     if (g_window) {
         SetPort(g_window);
         TextFont(systemFont);
@@ -479,7 +479,7 @@ static Boolean choose_folder(const FSSpec *self, ConstStringPtr folder, FSSpec *
             pstr_copy(name, folder, 31);
         }
         InitCursor();
-        StandardPutFile(P("\pPut the Aura folder here, named:"), name, &reply);
+        StandardPutFile(P("\pPut the Milla folder here, named:"), name, &reply);
         if (!reply.sfGood)
             return false;
         *target = reply.sfFile;
@@ -497,7 +497,7 @@ static Boolean choose_folder(const FSSpec *self, ConstStringPtr folder, FSSpec *
             Str31 digits;
             NumToString((long)((g_total + g_total / 10) >> 10), digits);
             text[0] = 0;
-            pstr_cat_c(text, "Aura needs ");
+            pstr_cat_c(text, "Milla needs ");
             pstr_cat(text, digits);
             pstr_cat_c(text, " K of free space. Choose another disk.");
             stop_alert(P("\pThere is not enough room on that disk."), text);
@@ -543,7 +543,7 @@ static void report(OSErr err, ConstStringPtr path)
     case kErrStopped:
         return;
     case kErrDamaged:
-        what = P("\pThis copy of the Aura installer is damaged.");
+        what = P("\pThis copy of the Milla installer is damaged.");
         break;
     case dskFulErr:
         what = P("\pThe disk is full.");

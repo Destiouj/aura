@@ -665,7 +665,7 @@ static AuDevWinResult save_report(AuDevWin *dw)
     au_buf_init(&out);
     au_devwin_save_text(dw, &out);
     if (out.len && dw->host.save_text)
-        dw->host.save_text(dw->host.ctx, "Save the report as:", "Aura Problem Report.txt", out.data, out.len);
+        dw->host.save_text(dw->host.ctx, "Save the report as:", "Milla Problem Report.txt", out.data, out.len);
     au_buf_free(&out);
     return AU_DEVWIN_DONE;
 }

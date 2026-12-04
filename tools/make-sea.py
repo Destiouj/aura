@@ -257,10 +257,10 @@ def build(stub_path, folder, date):
         raise Error("%s: not an application" % stub_path)
     code = stub["data"]
     code += bytes(-len(code) % 4)
-    archive = pack(folder, b"Aura", date)
+    archive = pack(folder, b"Milla", date)
     trailer = MAGIC + struct.pack(">III", len(code), len(archive),
                                   zlib.crc32(archive[:48]))
-    name = ("Aura %s Installer" % version()).encode("mac_roman")
+    name = ("Milla %s Installer" % version()).encode("mac_roman")
     if len(name) > 31:
         raise Error("the name %r is longer than 31 characters" % name)
     return macbinary_write(name, b"APPL", stub["creator"],
@@ -383,15 +383,15 @@ def self_test():
     assert diff and diff[-1] - diff[0] < 4, "only the length changes"
     assert set_cfrg_length(patched, 784) == patched
 
-    app = macbinary_write(b"Aura", b"APPL", b"AURA",
+    app = macbinary_write(b"Milla", b"APPL", b"AURA",
                           HAS_BUNDLE | HAS_CUSTOM_ICON | HAS_BEEN_INITED,
                           b"code" * 5000, b"\x90resources" * 300, 1)
     with tempfile.TemporaryDirectory() as tmp:
-        d = os.path.join(tmp, "Aura")
+        d = os.path.join(tmp, "Milla")
         os.makedirs(os.path.join(d, "Fonts", "inter"))
         os.makedirs(os.path.join(d, "Empty"))
         files = {
-            "Aura.bin": app,
+            "Milla.bin": app,
             "aura-roots": bytes(range(256)) * 9,
             "Fonts/fonts.idx": b"one\ntwo\n",
             "Fonts/README.md": "Café — naïve ł 中\n".encode(),
@@ -403,7 +403,7 @@ def self_test():
                 f.write(b)
         stub_path = os.path.join(tmp, "stub.bin")
         with open(stub_path, "wb") as f:
-            f.write(macbinary_write(b"AuraSEA", b"APPL", b"AuSX", 0, code,
+            f.write(macbinary_write(b"MillaSEA", b"APPL", b"AuSX", 0, code,
                                     stub_rsrc, 0))
         out = build(stub_path, d, 1700000000 + MAC_EPOCH)
         assert out == build(stub_path, d, 1700000000 + MAC_EPOCH), \
@@ -411,18 +411,18 @@ def self_test():
         m = macbinary_read(out, "out")
         assert m["type"] == b"APPL" and m["creator"] == b"AuSX"
         assert m["flags"] == HAS_BUNDLE | HAS_CUSTOM_ICON
-        assert m["name"].startswith(b"Aura ") and \
+        assert m["name"].startswith(b"Milla ") and \
             m["name"].endswith(b" Installer")
         assert m["data"].startswith(code + bytes(3))
         assert m["rsrc"] == set_cfrg_length(stub_rsrc, len(code) + 3)
         name, entries = unpack(m["data"])
-        assert name == b"Aura"
+        assert name == b"Milla"
         got = {e[1]: e for e in entries}
         assert [e[1] for e in entries] == [
-            b"Aura", b"Empty", b"Fonts", b"Fonts:README.md",
+            b"Empty", b"Fonts", b"Fonts:README.md",
             b"Fonts:fonts.idx", b"Fonts:inter", b"Fonts:inter:Inter.ttf",
-            b"Fonts:inter:empty.txt", b"aura-roots"], [e[1] for e in entries]
-        a = got[b"Aura"]
+            b"Fonts:inter:empty.txt", b"Milla", b"aura-roots"], [e[1] for e in entries]
+        a = got[b"Milla"]
         assert a[2:5] == (b"APPL", b"AURA", HAS_BUNDLE | HAS_CUSTOM_ICON)
         assert a[6] == b"code" * 5000 and a[7] == b"\x90resources" * 300
         assert got[b"Fonts"][0] == 0 and got[b"Empty"][0] == 0
@@ -458,9 +458,9 @@ def self_test():
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    ap.add_argument("--stub", metavar="AuraSEA.bin", default=os.path.join(
+    ap.add_argument("--stub", metavar="MillaSEA.bin", default=os.path.join(
         ROOT, "build", "ppc", "src", "platform", "macos9", "sea",
-        "AuraSEA.bin"), help="the installer application (MacBinary)")
+        "MillaSEA.bin"), help="the installer application (MacBinary)")
     ap.add_argument("--date", type=int, metavar="SECONDS",
                     help="the date of every file, in seconds since 1970")
     ap.add_argument("--list", action="store_true",

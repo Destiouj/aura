@@ -2916,7 +2916,7 @@ static const char *const home_tips[] = {
     "Content blocking in Preferences keeps trackers and ads from loading, which makes pages faster.",
     "Develop &gt; Performance shows where a slow page spends its time.",
     "Help &gt; Report a Problem writes up a bug report you can paste into GitHub.",
-    "Choose File &gt; Open File to open an HTML or text file, or drop one on the Aura icon.",
+    "Choose File &gt; Open File to open an HTML or text file, or drop one on the Milla icon.",
     "Develop &gt; Console shows a page's script errors.",
 };
 
@@ -3049,7 +3049,7 @@ static bool is_web_url(const char *u)
 
 static void build_home(AuPage *p, AuBuf *b)
 {
-    au_buf_puts(b, "<!DOCTYPE html><html><head><meta charset=utf-8><title>Aura</title><style>"
+    au_buf_puts(b, "<!DOCTYPE html><html><head><meta charset=utf-8><title>Milla</title><style>"
                    "body { font-family: sans-serif; margin: 0; color: #222; background: #f4f1ea; }"
                    ".page { max-width: 760px; margin: 0 auto; padding: 28px 24px 20px; }"
                    ".head { display: flex; align-items: center; margin-bottom: 18px; }"
@@ -3074,7 +3074,7 @@ static void build_home(AuPage *p, AuBuf *b)
                    ".foot a { color: #555; }"
                    "</style></head><body><div class=page><div class=head><img alt='' src='data:image/png;base64,");
     au_base64_encode(home_icon_png, sizeof home_icon_png, b);
-    au_buf_puts(b, "'><div><h1>Aura</h1><p>The modern web, on your Mac.</p></div></div>");
+    au_buf_puts(b, "'><div><h1>Milla</h1><p>The modern web, on your Mac.</p></div></div>");
 
     const AuPrefs *pr = p->env.prefs;
     home_search_form(b, pr ? pr->search_template : NULL);
@@ -3138,7 +3138,7 @@ static void build_home(AuPage *p, AuBuf *b)
     au_buf_puts(b, home_tips[(now / 1000u) % ntips]);
     au_buf_puts(b, "</div>");
 
-    au_buf_puts(b, "<p class=foot>Aura " AU_VERSION " by " AU_AUTHOR ". "
+    au_buf_puts(b, "<p class=foot>Milla " AU_VERSION " (based on Aura by " AU_AUTHOR "). "
                    "<a href='" AU_HOMEPAGE "'>Source and releases on GitHub</a> &middot; "
                    "<a href='about:licences'>Licences</a> &middot; "
                    "<a href='about:fonts'>Fonts</a> &middot; "
@@ -3173,7 +3173,7 @@ static void credit_rows(AuBuf *b, AuCreditKind kind)
         if (c->file) {
             au_buf_puts(b, ". The full text is in <span class=url>");
             html_escape_str(b, c->file);
-            au_buf_puts(b, "</span> beside the Aura application.</p>");
+            au_buf_puts(b, "</span> beside the Milla application.</p>");
         } else {
             au_buf_puts(b, ".</p>");
         }
@@ -3200,8 +3200,8 @@ static void credit_rows(AuBuf *b, AuCreditKind kind)
 static void build_licences(AuBuf *b)
 {
     page_head(b, "Licences");
-    au_buf_puts(b, "<h1>Licences</h1><p class=note>Aura " AU_VERSION ". " AU_TAGLINE
-                   " Aura's own code is written for Aura. These parts come from others.</p>"
+    au_buf_puts(b, "<h1>Licences</h1><p class=note>Milla " AU_VERSION ". " AU_TAGLINE
+                   " Milla is based on Aura. These parts come from others.</p>"
                    "<h2>Fonts</h2>");
     credit_rows(b, AU_CREDIT_FONT);
     au_buf_puts(b, "<h2>Libraries</h2>");
@@ -3237,7 +3237,7 @@ static void build_fonts(AuPage *p, AuBuf *b)
     AuFontSetStats st;
     au_fontset_stats(p->env.fonts, &st);
     au_buf_printf(b,
-                  "<h1>Fonts</h1><p class=note>%u font faces registered: %u from the system, %u bundled with Aura "
+                  "<h1>Fonts</h1><p class=note>%u font faces registered: %u from the system, %u bundled with Milla "
                   "(its Fonts folder). %u loaded, %u KB of font data.</p>"
                   "<table style='border-spacing:0 2px'>",
                   (unsigned)n, (unsigned)(n - bundled), (unsigned)bundled, (unsigned)st.loaded,
@@ -3272,7 +3272,7 @@ static void build_remote(AuPage *p, AuBuf *b, bool stopped)
     if (stopped)
         au_buf_puts(b, "<p>Loading stopped.</p>");
     else
-        au_buf_puts(b, "<p style='font-family:serif;font-size:16px'>Aura does not load network pages yet. This "
+        au_buf_puts(b, "<p style='font-family:serif;font-size:16px'>Milla does not load network pages yet. This "
                        "placeholder stands in for the page while the networking code is being written. The "
                        "title, history, bookmarks, back and forward, reload and stop all work with it.</p>"
                        "<p><a href='about:home'>Back to the start page</a></p>");
@@ -3503,7 +3503,7 @@ bool au_page_certificate_html(const AuPage *p, AuBuf *b)
         au_buf_puts(b, ".</p>");
     } else {
         au_buf_puts(b, "<p>The connection is encrypted and the certificate is valid: it was issued for this site "
-                       "by an authority Aura trusts.</p>");
+                       "by an authority Milla trusts.</p>");
     }
     if (c->protocol[0]) {
         au_buf_puts(b, "<table class=cert><tr><th>Protocol</th><td>");
@@ -3582,26 +3582,26 @@ static void show_https_fallback(AuPage *p, AuBuf *b, const AuFetchInfo *info, co
         au_buf_puts(b, "<p><b>");
         html_escape_str(b, host);
         if (cause == AU_FETCH_ERR_CLOCK) {
-            au_buf_puts(b, "</b> has an HTTPS site, but Aura cannot check its certificate because the Mac's clock "
+            au_buf_puts(b, "</b> has an HTTPS site, but Milla cannot check its certificate because the Mac's clock "
                            "says <b>");
             put_date(b, c ? c->checked_at : 0);
-            au_buf_puts(b, "</b>, which is earlier than the certificates Aura knows about were issued. Set the date "
+            au_buf_puts(b, "</b>, which is earlier than the certificates Milla knows about were issued. Set the date "
                            "and time in the Date &amp; Time control panel, then try again.</p>");
         } else if (cause == AU_FETCH_ERR_CERT) {
             au_buf_puts(b, "</b> has an HTTPS site, but its certificate is not valid: ");
             html_escape_str(b, c && c->reason[0] ? c->reason : "the certificate is not valid");
-            au_buf_puts(b, ". Aura cannot confirm that the secure site is the real one.</p>");
+            au_buf_puts(b, ". Milla cannot confirm that the secure site is the real one.</p>");
         } else {
             au_buf_puts(b, "</b> has an HTTPS site, but the secure connection to it failed: ");
             html_escape_str(b, info && info->message && info->message[0] ? info->message : "the TLS handshake failed");
-            au_buf_puts(b, ". The server may need a protocol or cipher Aura does not offer.</p>");
+            au_buf_puts(b, ". The server may need a protocol or cipher Milla does not offer.</p>");
         }
         au_buf_printf(b, "<p>%s</p>", plain_http_note);
         au_buf_puts(b, http_link);
         if (cause == AU_FETCH_ERR_CERT && c && c->count > 0 && !c->hsts && !c->clock_wrong && p->main_fetch &&
             p->main_fetch->fetcher && p->main_fetch->fetcher->allow_cert)
             au_buf_puts(b, "<p class=action><a href='aura-action:continue'>Continue to the HTTPS Site Anyway</a></p>"
-                           "<p class=note>Continuing trusts this certificate for this site until you quit Aura. "
+                           "<p class=note>Continuing trusts this certificate for this site until you quit Milla. "
                            "The address field then shows that the site is not secure.</p>");
         if (cause == AU_FETCH_ERR_CERT && c)
             cert_chain_html(b, c);
@@ -3630,7 +3630,7 @@ static void show_net_error(AuPage *p, const AuFetchInfo *info)
     switch (e) {
     case AU_FETCH_ERR_DNS:
         title = "Server not found";
-        error_head(p, &b, title, "Aura cannot find this server");
+        error_head(p, &b, title, "Milla cannot find this server");
         au_buf_puts(&b, "<p>No server named <b>");
         html_escape_str(&b, host);
         au_buf_puts(&b, "</b> was found. Check the address for typing errors. If it is right, check that the "
@@ -3639,7 +3639,7 @@ static void show_net_error(AuPage *p, const AuFetchInfo *info)
         break;
     case AU_FETCH_ERR_CONNECT:
         title = "Cannot connect";
-        error_head(p, &b, title, "Aura cannot connect to this server");
+        error_head(p, &b, title, "Milla cannot connect to this server");
         au_buf_puts(&b, "<p>The server <b>");
         html_escape_str(&b, host);
         au_buf_puts(&b, "</b> refused the connection or cannot be reached. It may be down, or a firewall or "
@@ -3671,10 +3671,10 @@ static void show_net_error(AuPage *p, const AuFetchInfo *info)
         break;
     case AU_FETCH_ERR_TLS:
         title = "Secure connection failed";
-        error_head(p, &b, title, "Aura cannot make a secure connection");
+        error_head(p, &b, title, "Milla cannot make a secure connection");
         au_buf_puts(&b, "<p>The secure connection to <b>");
         html_escape_str(&b, host);
-        au_buf_puts(&b, "</b> failed. The server may need a protocol or cipher Aura does not offer (Aura speaks "
+        au_buf_puts(&b, "</b> failed. The server may need a protocol or cipher Milla does not offer (Milla speaks "
                         "TLS 1.3 and TLS 1.2 with AES-GCM or ChaCha20-Poly1305).</p>");
         if (p->env.prefs && !p->env.prefs->legacy_tls)
             au_buf_puts(&b, "<p>Old servers that offer no forward secrecy are refused while "
@@ -3685,9 +3685,9 @@ static void show_net_error(AuPage *p, const AuFetchInfo *info)
     case AU_FETCH_ERR_CLOCK: {
         title = "Date is wrong";
         error_head(p, &b, title, "Your Mac's date looks wrong");
-        au_buf_puts(&b, "<p>Aura cannot check this site's certificate because the Mac's clock says <b>");
+        au_buf_puts(&b, "<p>Milla cannot check this site's certificate because the Mac's clock says <b>");
         put_date(&b, info && info->cert ? info->cert->checked_at : 0);
-        au_buf_puts(&b, "</b>, which is earlier than the certificates Aura knows about were issued.</p>"
+        au_buf_puts(&b, "</b>, which is earlier than the certificates Milla knows about were issued.</p>"
                         "<p>Set the date and time in the Date &amp; Time control panel, then try again.</p>");
         au_buf_puts(&b, retry);
         break;
@@ -3696,7 +3696,7 @@ static void show_net_error(AuPage *p, const AuFetchInfo *info)
         const AuFetchCert *c = info ? info->cert : NULL;
         title = "Certificate problem";
         error_head(p, &b, title, "This site's certificate is not valid");
-        au_buf_puts(&b, "<p>Aura cannot confirm that this is the real <b>");
+        au_buf_puts(&b, "<p>Milla cannot confirm that this is the real <b>");
         html_escape_str(&b, host);
         au_buf_puts(&b, "</b>: ");
         html_escape_str(&b, c && c->reason[0] ? c->reason : "the certificate is not valid");
@@ -3705,11 +3705,11 @@ static void show_net_error(AuPage *p, const AuFetchInfo *info)
             cert_chain_html(&b, c);
         if (c && c->hsts) {
             au_buf_puts(&b, "<p><b>This site must always be secure</b> (it uses HTTP Strict Transport Security), so "
-                            "Aura offers no way past this error.</p>");
+                            "Milla offers no way past this error.</p>");
         } else if (c && c->count > 0 && p->main_fetch && p->main_fetch->fetcher &&
                    p->main_fetch->fetcher->allow_cert) {
             au_buf_puts(&b, "<p class=action><a href='aura-action:continue'>Continue Anyway</a></p>"
-                            "<p class=note>Continuing trusts this certificate for this site until you quit Aura. "
+                            "<p class=note>Continuing trusts this certificate for this site until you quit Milla. "
                             "The address field then shows that the site is not secure.</p>");
         }
         break;
@@ -3721,13 +3721,13 @@ static void show_net_error(AuPage *p, const AuFetchInfo *info)
         title = "Too many redirects";
         error_head(p, &b, title, "This page redirects too many times");
         au_buf_puts(&b, "<p>The server answered with a redirect to another address more than 20 times in a row, "
-                        "so Aura stopped following them.</p>");
+                        "so Milla stopped following them.</p>");
         if (info && info->url && info->url[0]) {
-            au_buf_puts(&b, "<p>The last address it sent Aura to was <b>");
+            au_buf_puts(&b, "<p>The last address it sent Milla to was <b>");
             html_escape_str(&b, info->url);
             au_buf_puts(&b, "</b>.</p>");
         }
-        au_buf_puts(&b, "<p>The usual causes are a site that needs a cookie Aura's settings block, or a site "
+        au_buf_puts(&b, "<p>The usual causes are a site that needs a cookie Milla's settings block, or a site "
                         "that sends its secure address to its plain one and back. Develop &gt; Network lists "
                         "each redirect with the address it came from.</p>");
         au_buf_puts(&b, retry);
@@ -3735,7 +3735,7 @@ static void show_net_error(AuPage *p, const AuFetchInfo *info)
     case AU_FETCH_ERR_PROTOCOL:
     case AU_FETCH_ERR_DECODE:
         title = "Bad response";
-        error_head(p, &b, title, "The server sent a response Aura cannot read");
+        error_head(p, &b, title, "The server sent a response Milla cannot read");
         au_buf_puts(&b, retry);
         break;
     case AU_FETCH_ERR_TOO_LARGE:
@@ -3755,26 +3755,26 @@ static void show_net_error(AuPage *p, const AuFetchInfo *info)
             if (!strncmp(list, "blocked: ", 9))
                 list += 9;
             title = "Site blocked";
-            error_head(p, &b, title, "Aura blocked this site");
+            error_head(p, &b, title, "Milla blocked this site");
             au_buf_puts(&b, "<p><b>");
             html_escape_str(&b, host);
             au_buf_puts(&b, "</b> is on a blocklist you use (");
             html_escape_str(&b, list);
-            au_buf_puts(&b, "), so Aura did not connect to it. Lists name sites that serve advertising or "
+            au_buf_puts(&b, "), so Milla did not connect to it. Lists name sites that serve advertising or "
                             "tracking, or that are reported as harmful.</p>"
                             "<p class=action><a href='aura-action:back'>Go Back</a></p>"
                             "<p class=action><a href='aura-action:unblock'>Visit Anyway (this session)</a></p>"
-                            "<p class=note>Visiting anyway opens this site until you quit Aura. To allow it for "
+                            "<p class=note>Visiting anyway opens this site until you quit Milla. To allow it for "
                             "good, add it under Preferences &gt; Blocking.</p>");
             break;
         }
         title = "Blocked";
-        error_head(p, &b, title, "Aura blocked this page");
-        au_buf_puts(&b, "<p>The request was refused by Aura's security rules (for example, plain HTTP to a site that "
+        error_head(p, &b, title, "Milla blocked this page");
+        au_buf_puts(&b, "<p>The request was refused by Milla's security rules (for example, plain HTTP to a site that "
                         "must always be secure).</p>");
         break;
     default:
-        error_head(p, &b, title, "Aura cannot load this page");
+        error_head(p, &b, title, "Milla cannot load this page");
         au_buf_puts(&b, retry);
         break;
     }
@@ -3801,7 +3801,7 @@ static void show_unsupported(AuPage *p)
 {
     AuBuf b;
     au_buf_init(&b);
-    error_head(p, &b, "Cannot show file", "Aura cannot show this kind of file");
+    error_head(p, &b, "Cannot show file", "Milla cannot show this kind of file");
     au_buf_puts(&b, "<p>The file is of type <b>");
     html_escape_str(&b, p->content_type && p->content_type[0] ? p->content_type : "unknown");
     au_buf_puts(&b, "</b>. To keep it, choose Save Link As in the link's contextual menu.</p></body></html>");
@@ -4263,7 +4263,7 @@ static void start_load(AuPage *p, const char *url, bool entry, int rx, int ry, b
         p->main = MAIN_SIM; /* au_page_idle finishes it */
         return;
     }
-    show_error(p, "Cannot open", "Aura cannot open this kind of address");
+    show_error(p, "Cannot open", "Milla cannot open this kind of address");
 }
 
 void au_page_navigate(AuPage *p, const char *url)
@@ -4942,8 +4942,8 @@ static void update_interim(AuPage *p)
     au_buf_puts(&b, "<h1>Preparing a secure connection</h1><p class=url>");
     html_escape_str(&b, p->url);
     au_buf_printf(&b,
-                  "</p><p>Aura is gathering randomness for the encryption keys of secure connections. This "
-                  "happens once, the first time Aura runs on this Mac; later runs start from a saved seed.</p>"
+                  "</p><p>Milla is gathering randomness for the encryption keys of secure connections. This "
+                  "happens once, the first time Milla runs on this Mac; later runs start from a saved seed.</p>"
                   "<p><b>Moving the mouse or typing makes it faster.</b></p>"
                   "<div style='width:300px;height:14px;border:1px solid #666;background:#fff'>"
                   "<div style='width:%upx;height:14px;background:#203c78'></div></div>"

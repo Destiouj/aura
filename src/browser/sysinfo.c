@@ -104,11 +104,11 @@ void au_sysinfo_machine(const AuSysInfo *s, AuBuf *out)
 void au_sysinfo_clock(const AuSysInfo *s, AuBuf *out)
 {
     if (!s->have_clock) {
-        au_report_kv(out, "UTC as Aura computes", "unknown");
+        au_report_kv(out, "UTC as Milla computes", "unknown");
         return;
     }
     int32_t a = s->zone_seconds < 0 ? -s->zone_seconds : s->zone_seconds;
-    au_report_kv(out, "UTC as Aura computes", "%s", s->utc);
+    au_report_kv(out, "UTC as Milla computes", "%s", s->utc);
     au_report_kv(out, "UTC in script", "%s%s", s->script_utc, s->script_zone_differs ? " (script uses another zone)" : "");
     au_report_kv(out, "The Mac's clock", "%s", s->local);
     au_report_kv(out, "Time zone", "UTC%c%d:%02d", s->zone_seconds < 0 ? '-' : '+', (int)(a / 3600), (int)(a % 3600 / 60));
@@ -175,7 +175,7 @@ void au_sysinfo_report(const AuSysInfo *s, AuBrowser *b, const AuDevHostInfo *h,
     }
     au_buf_puts(out, "System Status\n");
     /* The summary: what a person wants first. */
-    au_report_kv(out, "Aura", "%s, built %s", au_build_identity(), au_build_date());
+    au_report_kv(out, "Milla", "%s, built %s", au_build_identity(), au_build_date());
     au_sysinfo_line(s, line, sizeof line);
     au_report_kv(out, "Machine", "%s", line);
     if (s->have_memory)
@@ -191,7 +191,7 @@ void au_sysinfo_report(const AuSysInfo *s, AuBrowser *b, const AuDevHostInfo *h,
     au_sysinfo_clock(s, out);
     au_buf_puts(out, "  A wrong zone or daylight saving setting makes certificates and cookies fail.\n");
 
-    au_report_heading(out, "Aura");
+    au_report_heading(out, "Milla");
     au_report_kv(out, "Version", "%s", au_build_identity());
     au_report_kv(out, "Built from", "the commit of %s", au_build_date());
     if (b)

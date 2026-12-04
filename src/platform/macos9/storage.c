@@ -50,7 +50,7 @@ bool storage_init(void)
     if (err != noErr)
         return false;
     FSSpec spec;
-    err = FSMakeFSSpec(vref, dir, (ConstStr255Param) "\pAura", &spec);
+    err = FSMakeFSSpec(vref, dir, (ConstStr255Param) "\pMilla", &spec);
     long sub = 0;
     if (err == fnfErr) {
         err = FSpDirCreate(&spec, -1 /* smSystemScript */, &sub);

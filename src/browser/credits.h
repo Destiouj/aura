@@ -15,7 +15,7 @@
 #define AU_VERSION "0.11.0" /* x-release-please-version */
 #define AU_TAGLINE "A web browser for Mac OS 9, with its engine written from scratch."
 #define AU_AUTHOR "Nathan Ollerenshaw"
-#define AU_HOMEPAGE "https://github.com/matjam/aura"
+#define AU_HOMEPAGE "https://github.com/Destiouj/aura"
 /* What Aura says it is (au_prefs_user_agent): a browser (Preferences >
  * Network > Identify as) on a platform (Platform). By default the truth:
  * Aura on the platform it runs on (au_ua_platform, core/core.h).
@@ -31,9 +31,9 @@
 #define AU_UA_FIREFOX_VERSION "158.0"
 /* Aura's own user agent with the platform part built in; the run-time
  * string (au_prefs_user_agent) uses the platform the port found. */
-#define AU_DEFAULT_USER_AGENT "Mozilla/5.0 (" AU_UA_PLATFORM ") Aura/" AU_VERSION
+#define AU_DEFAULT_USER_AGENT "Mozilla/5.0 (" AU_UA_PLATFORM ") Milla/" AU_VERSION
 /* The three strings, each with %s for the platform part. */
-#define AU_AURA_UA_FORMAT "Mozilla/5.0 (%s) Aura/" AU_VERSION
+#define AU_AURA_UA_FORMAT "Mozilla/5.0 (%s) Milla/" AU_VERSION
 #define AU_CHROME_UA_FORMAT \
     "Mozilla/5.0 (%s) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/" AU_UA_CHROME_VERSION ".0.0.0 Safari/537.36"
 #define AU_SAFARI_UA_FORMAT \

@@ -2434,7 +2434,7 @@ void au_bw_window_title(AuBrowserWindow *w, char *out, size_t cap)
     if (*title)
         snprintf(out, cap, "%s", title);
     else
-        snprintf(out, cap, "Aura");
+        snprintf(out, cap, "Milla");
 }
 
 /* ---- Scrolling ---- */
@@ -2791,15 +2791,15 @@ void au_script_oom_text(const AuScriptOom *o, const char *page_name, AuBuf *mess
     const char *them = o->worker ? "it" : "them";
     if (o->machine) {
         au_buf_printf(detail,
-                      "%s needed more memory than Aura has left, so Aura stopped %s, and parts of the page may "
-                      "not work. To fix it, close other tabs, windows or applications, or give Aura more memory, "
+                      "%s needed more memory than Milla has left, so Milla stopped %s, and parts of the page may "
+                      "not work. To fix it, close other tabs, windows or applications, or give Milla more memory, "
                       "then reload the page.",
                       who, them);
         return;
     }
     au_buf_printf(detail,
-                  "%s needed more than the %lu MB of script memory a %s may use, so Aura stopped %s, and parts of "
-                  "the page may not work. The limit keeps one page from taking all of Aura's memory.",
+                  "%s needed more than the %lu MB of script memory a %s may use, so Milla stopped %s, and parts of "
+                  "the page may not work. The limit keeps one page from taking all of Milla's memory.",
                   who, (unsigned long)(o->limit_kb / 1024), o->worker ? "worker" : "page", them);
     uint32_t want = au_script_oom_suggest_kb(o->limit_kb);
     if (want)
