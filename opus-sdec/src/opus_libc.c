@@ -109,6 +109,11 @@ size_t strlen(const char *s)
     return (size_t)(p - s);
 }
 
+int abs(int x)
+{
+    return x < 0 ? -x : x;
+}
+
 void abort(void)
 {
     __builtin_trap();

@@ -35,6 +35,7 @@ echo "Compiling opus_libc.c & opus_sdec.c..."
 
 echo "Linking XCOFF shared object..."
 "$CC" -shared -nostdlib -Wl,-bE:"$HERE/src/opus_sdec.exp" \
+    -L"$RETRO68/powerpc-apple-macos/lib" \
     "$OBJ/opus_sdec.o" "$OBJ/opus_libc.o" $OPUS_SRCS \
     -lInterfaceLib -lgcc \
     -o "$OUT/OpusDecoder.so"

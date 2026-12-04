@@ -14,6 +14,7 @@
 #include "opus_sdec.h"
 #include "opus.h"
 
+#include <stdbool.h>
 #include <string.h>
 
 #ifdef OPUS_SDEC_HOST_TEST
@@ -210,8 +211,8 @@ static void resolve_mac_symbols(void)
 {
     if (g_mac.ready)
         return;
-    ConnectionID ifConn = NULL;
-    ConnectionID sndConn = NULL;
+    ConnectionID ifConn = 0;
+    ConnectionID sndConn = 0;
     Ptr mainAddr = NULL;
     Str255 errName;
 
@@ -233,7 +234,7 @@ static void resolve_mac_symbols(void)
     /* Check if Desktop:Opus Decoder Log exists (opt-in diagnostic log). */
     short vref = 0;
     long dir = 0;
-    if (FindFolder(kOnSystemDisk, kDesktopFolderType, false, &vref, &dir) == noErr) {
+    if (FindFolder(-32768 /* kOnSystemDisk */, 'desk' /* kDesktopFolderType */, false, &vref, &dir) == noErr) {
         if (FSMakeFSSpec(vref, dir, (ConstStr255Param)"\pOpus Decoder Log", &g_mac.logSpec) == noErr) {
             g_mac.logEnabled = 1;
             opus_log_str("=== Opus Decoder 1.0 loaded ===\r");
