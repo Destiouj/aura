@@ -660,7 +660,7 @@ static void apply_staged_binary_and_restart(void)
     if (FSpGetFInfo(&g_up.new_spec, &fi) == noErr) {
         fi.fdType = 'APPL';
         fi.fdCreator = 'AURA';
-        fi.fdFlags = (uint16_t)(g_up.mb_flags & ~0x0100u);
+        fi.fdFlags = (SInt16)(g_up.mb_flags & ~0x0100u);
         FSpSetFInfo(&g_up.new_spec, &fi);
     }
 
@@ -797,7 +797,7 @@ void mac_updater_finish_relaunch(void)
     memset(&lp, 0, sizeof lp);
     lp.launchBlockID = extendedBlock;
     lp.launchEPBLength = extendedBlockLen;
-    lp.launchControlFlags = launchContinue | launchNoFileFlags;
+    lp.launchControlFlags = (LaunchFlags)(launchContinue | 0x0800); /* launchNoFileFlags */
     lp.launchAppSpec = &g_up.relaunch_spec;
     (void)LaunchApplication(&lp);
 }
