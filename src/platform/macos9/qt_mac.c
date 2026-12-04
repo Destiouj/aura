@@ -194,7 +194,10 @@ struct MacQtPlayer {
     uint64_t webm_chunk_start; /* scan.pos when current bounded chunk started */
     uint64_t webm_status_kb;   /* last KB value shown in status overlay */
     short webm_fref;           /* open temp self-contained .mov data fork ref (0 if closed) */
-    uint64_t webm_written;     /* raw WebM bytes written after 28-byte ftyp+mdat header */
+    uint64_t webm_written;     /* pure Opus bytes flushed to webm_fref after 28B header */
+    uint8_t webm_wbuf[16384];  /* write coalescing buffer for pure Opus packets */
+    size_t webm_wbuf_len;
+    bool webm_disk_err;
     bool tmp_is_self_mov;      /* true when tmp_spec is a complete self-contained .mov */
 
     /* Deferred transitions fired from mac_qt_idle (never re-entering au_net_pump) */
@@ -331,6 +334,8 @@ static void close_webm_temp(MacQtPlayer *q, bool delete_file)
         q->tmp_is_self_mov = false;
     }
     q->webm_written = 0;
+    q->webm_wbuf_len = 0;
+    q->webm_disk_err = false;
 }
 
 static bool open_webm_temp(MacQtPlayer *q)
@@ -375,8 +380,56 @@ static bool open_webm_temp(MacQtPlayer *q)
     q->has_tmp_file = true;
     q->webm_fref = ref;
     q->webm_written = 0;
+    q->webm_wbuf_len = 0;
+    q->webm_disk_err = false;
     q->tmp_is_self_mov = false;
     return true;
+}
+
+static bool flush_webm_wbuf(MacQtPlayer *q)
+{
+    if (!q->webm_fref || q->webm_wbuf_len == 0)
+        return true;
+    long cnt = (long)q->webm_wbuf_len;
+    OSErr err = FSWrite(q->webm_fref, &cnt, q->webm_wbuf);
+    if (err != noErr || cnt != (long)q->webm_wbuf_len) {
+        close_webm_temp(q, true);
+        q->webm_disk_err = true;
+        return false;
+    }
+    q->webm_written += (uint64_t)q->webm_wbuf_len;
+    q->webm_wbuf_len = 0;
+    return true;
+}
+
+static void webm_pkt_sink(void *ctx, const uint8_t *data, size_t len)
+{
+    MacQtPlayer *q = ctx;
+    if (!q || q->webm_disk_err || !data || len == 0)
+        return;
+    if (!q->webm_fref) {
+        if (!open_webm_temp(q)) {
+            q->webm_disk_err = true;
+            return;
+        }
+    }
+    if (q->webm_written + (uint64_t)q->webm_wbuf_len + (uint64_t)len > (uint64_t)QT_WEBM_SELF_MAX) {
+        close_webm_temp(q, true);
+        q->webm_disk_err = true;
+        return;
+    }
+    while (len > 0) {
+        size_t space = sizeof(q->webm_wbuf) - q->webm_wbuf_len;
+        size_t take = len < space ? len : space;
+        memcpy(q->webm_wbuf + q->webm_wbuf_len, data, take);
+        q->webm_wbuf_len += take;
+        data += take;
+        len -= take;
+        if (q->webm_wbuf_len == sizeof(q->webm_wbuf)) {
+            if (!flush_webm_wbuf(q))
+                return;
+        }
+    }
 }
 
 static void abort_save_mov(MacQtPlayer *q, bool delete_file)
@@ -485,8 +538,12 @@ static void cb_response(void *ctx, AuHttpTransfer *t, const AuHttpResponse *r)
             q->expect_range = false;
             au_mp4_scan_free(&q->scan);
             au_mp4_scan_init(&q->scan, 0);
+            q->scan.webm_pkt_write = webm_pkt_sink;
+            q->scan.webm_pkt_ctx = q;
             if (r->content_length > 0)
                 q->scan.total_size = (uint64_t)r->content_length;
+            q->webm_wbuf_len = 0;
+            q->webm_disk_err = false;
             if (q->webm_fref) {
                 SetFPos(q->webm_fref, fsFromStart, (long)AU_MP4_SELF_MOV_HDR_LEN);
                 SetEOF(q->webm_fref, (long)AU_MP4_SELF_MOV_HDR_LEN);
@@ -509,8 +566,13 @@ static void cb_response(void *ctx, AuHttpTransfer *t, const AuHttpResponse *r)
             q->xfer = NULL;
             return;
         }
-        if (r->content_length > 0)
+        if (r->content_length > 0) {
             q->scan.total_size = (uint64_t)r->content_length;
+            if (q->scan.total_size > (uint64_t)QT_WEBM_SELF_MAX) {
+                q->scan.webm_pkt_write = NULL;
+                q->scan.webm_pkt_ctx = NULL;
+            }
+        }
     }
 }
 
@@ -523,23 +585,6 @@ static void cb_data(void *ctx, AuHttpTransfer *t, const void *data, size_t len)
     AuMp4ScanStatus st = au_mp4_scan_feed(&q->scan, (const uint8_t *)data, len);
     if (st == AU_MP4_MORE) {
         if (q->scan.webm_mode) {
-            /* Stream WebM bytes straight to local temp .mov so QuickTime plays
-             * offline without re-downloading over throttled HTTP. */
-            if (!q->webm_fref && !q->has_tmp_file &&
-                (q->scan.total_size == 0 || q->scan.total_size <= (uint64_t)QT_WEBM_SELF_MAX)) {
-                (void)open_webm_temp(q);
-            }
-            if (q->webm_fref && len > 0) {
-                if (q->webm_written + (uint64_t)len <= (uint64_t)QT_WEBM_SELF_MAX) {
-                    long cnt = (long)len;
-                    if (FSWrite(q->webm_fref, &cnt, data) == noErr && cnt == (long)len)
-                        q->webm_written += (uint64_t)len;
-                    else
-                        close_webm_temp(q, true);
-                } else {
-                    close_webm_temp(q, true);
-                }
-            }
             /* Switch large WebM streams from un-ranged GET (throttled ~30 KB/s
              * on YouTube) to bounded 512 KB Range chunks (~3 MB/s!). */
             if (!q->webm_ranged && !q->webm_no_range && !q->expect_range && q->scan.total_size > 262144u &&
@@ -792,30 +837,37 @@ static void open_movie_from_moov(MacQtPlayer *q)
     size_t dbg_len = 0;
     int dbg_dref = 1;
 
-    /* Fast offline path for buffered WebM Opus: finish the self-contained .mov
-     * temp file and open it straight from disk (zero second download!). */
-    if (q->webm_fref && q->webm_written > 0 && q->saved_moov) {
-        short fref = q->webm_fref;
-        uint64_t written = q->webm_written;
-        q->webm_fref = 0;
-        au_mp4_scan_free(&q->scan);
-        OSErr ferr = noErr;
-        if (finalize_self_mov_file(fref, q->tmp_spec.vRefNum, written, q->saved_moov, q->saved_moov_len, &ferr)) {
-            q->tmp_is_self_mov = true;
-            dbg_len = (size_t)written;
-            short mref = 0;
-            err_f = QT.OpenMovieFile(&q->tmp_spec, &mref, fsRdPerm);
-            if (err_f == noErr) {
-                short res_id = kAuQtMovieInDataForkResID;
-                Boolean changed = false;
-                err_f = QT.NewMovieFromFile(&movie, mref, &res_id, NULL, (short)kAuQtNewMovieActive, &changed);
-                QT.CloseMovieFile(mref);
-                if (err_f != noErr)
-                    movie = NULL;
+    /* Fast offline path for demuxed WebM Opus: flush pure Opus packets and
+     * finish the contiguous self-contained .mov temp file (zero WebM gaps!). */
+    if (q->scan.webm_mode && q->scan.webm_pkt_write) {
+        if (q->webm_fref && flush_webm_wbuf(q) && q->webm_written > 0 && q->saved_moov) {
+            short fref = q->webm_fref;
+            uint64_t written = q->webm_written;
+            q->webm_fref = 0;
+            au_mp4_scan_free(&q->scan);
+            OSErr ferr = noErr;
+            if (finalize_self_mov_file(fref, q->tmp_spec.vRefNum, written, q->saved_moov, q->saved_moov_len, &ferr)) {
+                q->tmp_is_self_mov = true;
+                dbg_len = (size_t)written;
+                short mref = 0;
+                err_f = QT.OpenMovieFile(&q->tmp_spec, &mref, fsRdPerm);
+                if (err_f == noErr) {
+                    short res_id = kAuQtMovieInDataForkResID;
+                    Boolean changed = false;
+                    err_f = QT.NewMovieFromFile(&movie, mref, &res_id, NULL, (short)kAuQtNewMovieActive, &changed);
+                    QT.CloseMovieFile(mref);
+                    if (err_f != noErr)
+                        movie = NULL;
+                }
+            } else {
+                err_f = ferr;
+                close_webm_temp(q, true);
             }
         } else {
-            err_f = ferr;
+            au_mp4_scan_free(&q->scan);
             close_webm_temp(q, true);
+            set_error(q, "Could not buffer WebM Opus audio to temp file");
+            return;
         }
     } else {
         close_webm_temp(q, true);
@@ -1034,6 +1086,8 @@ bool mac_qt_play(MacQtPlayer *q, const char *url, AuIRect doc_rect, AuIRect page
     q->state = QT_FETCHING;
     set_counted(q, true);
     au_mp4_scan_init(&q->scan, 0);
+    q->scan.webm_pkt_write = webm_pkt_sink;
+    q->scan.webm_pkt_ctx = q;
     set_status(q, "Loading video index...");
     start_http_fetch(q, q->url, -1, -1);
     return true;

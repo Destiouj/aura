@@ -20,8 +20,11 @@ enum {
     W_SIZE = 1,
     W_LEAF = 2,
     W_BLK_HDR = 3,
-    W_SKIP = 4
+    W_SKIP = 4,
+    W_BLK_PAY = 5
 };
+
+#define AU_MP4_WEBM_CHUNK_SAMPLES 50u /* 50 x 20ms = 1.0 s contiguous QuickTime chunks */
 
 #define AU_MP4_MAX_MOOV (8u * 1024u * 1024u) /* 8 MB cap for Mac OS 9 safety */
 #define AU_MP4_MAX_MOOF (512u * 1024u)       /* 512 KB cap per DASH moof fragment */
@@ -653,8 +656,25 @@ static void webm_handle_leaf(AuMp4MoovScan *s)
     }
 }
 
+static void webm_record_contig_sample(AuMp4MoovScan *s, uint32_t pkt_len, uint32_t dur)
+{
+    if (s->webm_chunk_samples == 0 || s->webm_chunk_samples >= AU_MP4_WEBM_CHUNK_SAMPLES || s->chunk_counts.len < 4) {
+        append_u32_be(&s->chunk_offs, (uint32_t)s->webm_pkt_out_pos);
+        append_u32_be(&s->chunk_counts, 1u);
+        s->webm_chunk_samples = 1u;
+    } else {
+        uint8_t *last = (uint8_t *)s->chunk_counts.data + s->chunk_counts.len - 4;
+        wr32(last, rd32(last) + 1u);
+        s->webm_chunk_samples++;
+    }
+    append_u32_be(&s->sample_sizes, pkt_len);
+    append_sample_dur(s, dur);
+    s->sample_count++;
+}
+
 static void webm_handle_block_hdr(AuMp4MoovScan *s)
 {
+    s->webm_emit_payload = false;
     if (s->webm_opus_track == 0 || s->webm_blk_len < 4)
         return;
     size_t tw = ebml_vint_width(s->webm_blk[0], 4);
@@ -673,17 +693,31 @@ static void webm_handle_block_hdr(AuMp4MoovScan *s)
         return;
 
     if (lacing == 0u) {
-        uint64_t pkt_off = s->webm_blk_start + (uint64_t)hdr_end;
         uint64_t pkt_len = s->webm_elem_size - (uint64_t)hdr_end;
-        if (pkt_off <= 0xFFFFFFFFu && pkt_len > 0 && pkt_len <= 0xFFFFFFu && s->sample_count < AU_MP4_MAX_SAMPLES) {
+        if (pkt_len > 0 && pkt_len <= 0xFFFFFFu && s->sample_count < AU_MP4_MAX_SAMPLES) {
             uint8_t toc = (hdr_end < s->webm_blk_len) ? s->webm_blk[hdr_end] : 0xF8u;
             uint8_t b1 = (hdr_end + 1u < s->webm_blk_len) ? s->webm_blk[hdr_end + 1u] : 0u;
             uint32_t dur = opus_toc_samples(toc, b1);
-            append_u32_be(&s->chunk_offs, (uint32_t)pkt_off);
-            append_u32_be(&s->chunk_counts, 1u);
-            append_u32_be(&s->sample_sizes, (uint32_t)pkt_len);
-            append_sample_dur(s, dur);
-            s->sample_count++;
+            if (s->webm_pkt_write) {
+                if (s->webm_pkt_out_pos + pkt_len <= 0xFFFFFFFFu) {
+                    webm_record_contig_sample(s, (uint32_t)pkt_len, dur);
+                    if (s->webm_blk_len > hdr_end) {
+                        size_t pre = s->webm_blk_len - hdr_end;
+                        s->webm_pkt_write(s->webm_pkt_ctx, s->webm_blk + hdr_end, pre);
+                        s->webm_pkt_out_pos += (uint64_t)pre;
+                    }
+                    s->webm_emit_payload = true;
+                }
+            } else {
+                uint64_t pkt_off = s->webm_blk_start + (uint64_t)hdr_end;
+                if (pkt_off <= 0xFFFFFFFFu) {
+                    append_u32_be(&s->chunk_offs, (uint32_t)pkt_off);
+                    append_u32_be(&s->chunk_counts, 1u);
+                    append_u32_be(&s->sample_sizes, (uint32_t)pkt_len);
+                    append_sample_dur(s, dur);
+                    s->sample_count++;
+                }
+            }
         }
     } else if (lacing == 2u && hdr_end + 1u < s->webm_blk_len) {
         /* Fixed-size lacing */
@@ -693,14 +727,32 @@ static void webm_handle_block_hdr(AuMp4MoovScan *s)
         uint8_t toc = (hdr_end + 1u < s->webm_blk_len) ? s->webm_blk[hdr_end + 1u] : 0xF8u;
         uint8_t b1 = (hdr_end + 2u < s->webm_blk_len) ? s->webm_blk[hdr_end + 2u] : 0u;
         uint32_t dur = opus_toc_samples(toc, b1);
-        for (uint32_t k = 0; k < nf && s->sample_count < AU_MP4_MAX_SAMPLES; k++) {
-            uint64_t poff = s->webm_blk_start + (uint64_t)(hdr_end + 1u) + flen * k;
-            if (poff <= 0xFFFFFFFFu && flen > 0) {
-                append_u32_be(&s->chunk_offs, (uint32_t)poff);
-                append_u32_be(&s->chunk_counts, 1u);
-                append_u32_be(&s->sample_sizes, (uint32_t)flen);
-                append_sample_dur(s, dur);
-                s->sample_count++;
+        if (s->webm_pkt_write) {
+            if (flen > 0 && flen * nf == body && s->webm_pkt_out_pos + body <= 0xFFFFFFFFu &&
+                s->sample_count + nf <= AU_MP4_MAX_SAMPLES) {
+                uint64_t save_pos = s->webm_pkt_out_pos;
+                for (uint32_t k = 0; k < nf; k++) {
+                    webm_record_contig_sample(s, (uint32_t)flen, dur);
+                    s->webm_pkt_out_pos += flen;
+                }
+                s->webm_pkt_out_pos = save_pos;
+                if (s->webm_blk_len > hdr_end + 1u) {
+                    size_t pre = s->webm_blk_len - (hdr_end + 1u);
+                    s->webm_pkt_write(s->webm_pkt_ctx, s->webm_blk + hdr_end + 1u, pre);
+                    s->webm_pkt_out_pos += (uint64_t)pre;
+                }
+                s->webm_emit_payload = true;
+            }
+        } else {
+            for (uint32_t k = 0; k < nf && s->sample_count < AU_MP4_MAX_SAMPLES; k++) {
+                uint64_t poff = s->webm_blk_start + (uint64_t)(hdr_end + 1u) + flen * k;
+                if (poff <= 0xFFFFFFFFu && flen > 0) {
+                    append_u32_be(&s->chunk_offs, (uint32_t)poff);
+                    append_u32_be(&s->chunk_counts, 1u);
+                    append_u32_be(&s->sample_sizes, (uint32_t)flen);
+                    append_sample_dur(s, dur);
+                    s->sample_count++;
+                }
             }
         }
     }
@@ -811,7 +863,26 @@ static AuMp4ScanStatus webm_feed(AuMp4MoovScan *s, const uint8_t *data, size_t l
             i += take;
             if (s->webm_blk_len >= want_hdr) {
                 webm_handle_block_hdr(s);
-                s->webm_state = (s->webm_elem_rem > 0) ? W_SKIP : W_ID;
+                if (s->webm_elem_rem > 0)
+                    s->webm_state = (s->webm_emit_payload && s->webm_pkt_write) ? W_BLK_PAY : W_SKIP;
+                else {
+                    s->webm_emit_payload = false;
+                    s->webm_state = W_ID;
+                }
+            }
+        } else if (s->webm_state == W_BLK_PAY) {
+            uint64_t avail = (uint64_t)(len - i);
+            size_t take = avail < s->webm_elem_rem ? (size_t)avail : (size_t)s->webm_elem_rem;
+            if (s->webm_pkt_write && take > 0) {
+                s->webm_pkt_write(s->webm_pkt_ctx, data + i, take);
+                s->webm_pkt_out_pos += (uint64_t)take;
+            }
+            s->webm_elem_rem -= take;
+            s->pos += take;
+            i += take;
+            if (s->webm_elem_rem == 0) {
+                s->webm_emit_payload = false;
+                s->webm_state = W_ID;
             }
         } else if (s->webm_state == W_SKIP) {
             uint64_t avail = (uint64_t)(len - i);
@@ -851,7 +922,9 @@ static bool webm_finalize_moov(AuMp4MoovScan *s)
     if (ch > 2)
         ch = 2;
 
-    uint32_t dur = (s->total_dur > 0xFFFFFFFFu) ? 0xFFFFFFFFu : (uint32_t)s->total_dur;
+    uint32_t md_dur = (s->total_dur > 0xFFFFFFFFu) ? 0xFFFFFFFFu : (uint32_t)s->total_dur;
+    uint64_t mv_dur64 = (s->total_dur * 1000u) / 48000u;
+    uint32_t mv_dur = (mv_dur64 > 0xFFFFFFFFu) ? 0xFFFFFFFFu : (uint32_t)mv_dur64;
 
     /* Build stbl */
     AuBuf stbl;
@@ -924,7 +997,7 @@ static bool webm_finalize_moov(AuMp4MoovScan *s)
     append_u32_be(&mdia, 0);
     append_u32_be(&mdia, 0);
     append_u32_be(&mdia, 48000u);
-    append_u32_be(&mdia, dur);
+    append_u32_be(&mdia, md_dur);
     append_u32_be(&mdia, 0x55C40000u); /* und language */
     /* hdlr (QuickTime mhlr/soun) */
     append_u32_be(&mdia, 33u);
@@ -952,7 +1025,7 @@ static bool webm_finalize_moov(AuMp4MoovScan *s)
     append_u32_be(&trak, 0);
     append_u32_be(&trak, 1u);          /* track_id */
     append_u32_be(&trak, 0);
-    append_u32_be(&trak, dur);
+    append_u32_be(&trak, mv_dur);
     append_u32_be(&trak, 0);
     append_u32_be(&trak, 0);
     append_u16_be(&trak, 0);           /* layer */
@@ -985,8 +1058,8 @@ static bool webm_finalize_moov(AuMp4MoovScan *s)
     append_u32_be(&moov, 0);
     append_u32_be(&moov, 0);
     append_u32_be(&moov, 0);
-    append_u32_be(&moov, 48000u);      /* timescale */
-    append_u32_be(&moov, dur);
+    append_u32_be(&moov, 1000u);       /* timescale */
+    append_u32_be(&moov, mv_dur);
     append_u32_be(&moov, 0x00010000u); /* rate 1.0 */
     append_u16_be(&moov, 0x0100u);     /* volume 1.0 */
     append_u16_be(&moov, 0);

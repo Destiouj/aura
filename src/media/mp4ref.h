@@ -79,6 +79,15 @@ typedef struct AuMp4MoovScan {
     size_t webm_blk_len;
     uint64_t webm_blk_start;
 
+    /* Optional pure-packet sink for WebM Opus: when non-NULL, strips all EBML
+     * framing and emits contiguous Opus packets grouped into ~1s (50-sample)
+     * QuickTime chunks starting at byte 0 of the emitted payload stream. */
+    void (*webm_pkt_write)(void *ctx, const uint8_t *data, size_t len);
+    void *webm_pkt_ctx;
+    uint64_t webm_pkt_out_pos;
+    uint32_t webm_chunk_samples;
+    bool webm_emit_payload;
+
     /* Shared flattened sample tables (DASH MP4 chunks / WebM Opus packets) */
     AuBuf chunk_offs;     /* array of uint32_t remote file offsets */
     AuBuf chunk_counts;   /* array of uint32_t sample counts per chunk */

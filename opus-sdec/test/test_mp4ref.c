@@ -380,14 +380,26 @@ static void run_dash_case(const uint8_t *buf, size_t len, bool with_content_leng
     au_free(ref);
 }
 
+static void test_pkt_sink(void *ctx, const uint8_t *data, size_t len)
+{
+    AuBuf *b = (AuBuf *)ctx;
+    au_buf_append(b, data, len);
+}
+
 static void run_webm_case(const uint8_t *buf, size_t len, const char *packets_out, const char *self_mov_out)
 {
+    /* 1. Test contiguous pure-Opus packet demuxing (the exact path Milla uses on Mac OS 9!) */
+    AuBuf pure_opus;
+    au_buf_init(&pure_opus);
     AuMp4MoovScan scan;
     au_mp4_scan_init(&scan, 0);
     scan.total_size = (uint64_t)len;
+    scan.webm_pkt_write = test_pkt_sink;
+    scan.webm_pkt_ctx = &pure_opus;
 
     size_t cur = 0;
     while (cur < len) {
+        /* Odd tiny chunks (113 B) force splits inside VINTs, headers, and Opus payloads. */
         size_t chunk = (len - cur > 113) ? 113 : (len - cur);
         AuMp4ScanStatus st = au_mp4_scan_feed(&scan, buf + cur, chunk);
         cur += chunk;
@@ -397,14 +409,15 @@ static void run_webm_case(const uint8_t *buf, size_t len, const char *packets_ou
         }
     }
     AuMp4ScanStatus st = au_mp4_scan_eof(&scan);
-    if (st != AU_MP4_HAVE_MOOV || !scan.webm_mode || scan.sample_count < 80) {
-        fprintf(stderr, "FAIL(webm): eof=%d webm=%d samples=%u err=%s\n", (int)st, scan.webm_mode, scan.sample_count,
-                scan.error);
+    if (st != AU_MP4_HAVE_MOOV || !scan.webm_mode || scan.sample_count < 80 || pure_opus.len == 0) {
+        fprintf(stderr, "FAIL(webm): eof=%d webm=%d samples=%u pure=%lu err=%s\n", (int)st, scan.webm_mode,
+                scan.sample_count, (unsigned long)pure_opus.len, scan.error);
         exit(1);
     }
 
     if (self_mov_out)
-        write_self_mov_file(self_mov_out, buf, len, (const uint8_t *)scan.moov.data, scan.moov.len);
+        write_self_mov_file(self_mov_out, (const uint8_t *)pure_opus.data, pure_opus.len,
+                            (const uint8_t *)scan.moov.data, scan.moov.len);
 
     size_t ref_len = 0;
     AuMp4RefInfo info;
@@ -426,10 +439,16 @@ static void run_webm_case(const uint8_t *buf, size_t len, const char *packets_ou
                 mc.saw_opus_v1, mc.dops_ch, mc.saw_stts, mc.saw_stsc, mc.saw_stsz, mc.saw_stco);
         exit(1);
     }
-    uint32_t ns = verify_samples(&mc, buf, len, packets_out);
-    printf("PASS WebM Opus: %u packets indexed (ch=%u preSkip=%u), ref_mov=%lu bytes\n", ns, mc.dops_ch,
-           mc.dops_preskip, (unsigned long)ref_len);
+    uint32_t n_chunks = r32(mc.stco_body + 4);
+    if (n_chunks > 10) {
+        fprintf(stderr, "FAIL(webm): expected coalesced 50-sample chunks, got %u chunks\n", n_chunks);
+        exit(1);
+    }
+    uint32_t ns = verify_samples(&mc, (const uint8_t *)pure_opus.data, pure_opus.len, packets_out);
+    printf("PASS WebM Opus: %u packets demuxed into %u contiguous chunks (%lu pure Opus bytes, ch=%u preSkip=%u)\n", ns,
+           n_chunks, (unsigned long)pure_opus.len, mc.dops_ch, mc.dops_preskip);
     au_free(ref);
+    au_buf_free(&pure_opus);
 }
 
 int main(int argc, char **argv)
