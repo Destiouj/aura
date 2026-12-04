@@ -33,6 +33,7 @@ typedef struct AuMp4MoovScan {
     uint64_t pos;         /* current byte offset in the remote file */
     uint64_t box_end;     /* end offset of the box currently being skipped/read */
     uint64_t next_offset; /* target offset when AU_MP4_NEED_RANGE is returned */
+    uint64_t total_size;  /* optional Content-Length from HTTP response (0 if unknown) */
     uint8_t hdr[16];      /* partial top-level box header */
     size_t hdr_len;       /* bytes currently in hdr[] */
     size_t hdr_need;      /* 8 or 16 */
@@ -41,6 +42,51 @@ typedef struct AuMp4MoovScan {
     bool is_mov_hint;     /* saw ftyp brand 'qt  ' */
     AuBuf moov;           /* collected raw 'moov' box (including its 8/16-byte header) */
     uint64_t moov_target; /* expected byte length of moov */
+
+    /* Fragmented DASH MP4 ('mvex' + 'moof'/'trun') flattening state */
+    bool dash_mode;
+    uint32_t dash_track_id;
+    uint32_t dash_trex_dur;
+    uint32_t dash_trex_size;
+    uint32_t dash_mvhd_ts;
+    uint32_t dash_mdhd_ts;
+    AuBuf frag;           /* current 'moof' box bytes */
+    uint64_t frag_pos;    /* remote byte offset where current 'moof' started */
+    uint64_t frag_target; /* expected byte length of current 'moof' */
+
+    /* Streaming WebM / Matroska Opus ('A_OPUS') state */
+    bool webm_mode;
+    int webm_state;
+    uint32_t webm_elem_id;
+    uint64_t webm_elem_size;
+    uint64_t webm_elem_rem;
+    uint8_t webm_vint[8];
+    size_t webm_vint_len;
+    size_t webm_vint_need;
+    uint8_t webm_leaf[256];
+    size_t webm_leaf_len;
+    uint32_t webm_cur_track;
+    uint32_t webm_cur_type;
+    bool webm_cur_is_opus;
+    uint8_t webm_cur_priv[64];
+    size_t webm_cur_priv_len;
+    uint32_t webm_cur_ch;
+    uint32_t webm_opus_track;
+    uint8_t webm_opus_priv[64];
+    size_t webm_opus_priv_len;
+    uint32_t webm_opus_ch;
+    uint8_t webm_blk[24];
+    size_t webm_blk_len;
+    uint64_t webm_blk_start;
+
+    /* Shared flattened sample tables (DASH MP4 chunks / WebM Opus packets) */
+    AuBuf chunk_offs;     /* array of uint32_t remote file offsets */
+    AuBuf chunk_counts;   /* array of uint32_t sample counts per chunk */
+    AuBuf sample_sizes;   /* array of uint32_t per-sample byte sizes */
+    AuBuf stts_runs;      /* array of {uint32_t count, uint32_t delta} */
+    uint32_t sample_count;
+    uint64_t total_dur;
+
     char error[128];
 } AuMp4MoovScan;
 

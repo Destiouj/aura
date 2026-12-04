@@ -331,6 +331,18 @@ static void cb_response(void *ctx, AuHttpTransfer *t, const AuHttpResponse *r)
     }
 
     if (q->expect_range) {
+        if (r->status == 416 && q->scan.dash_mode && q->scan.sample_count > 0) {
+            au_http_cancel(t);
+            q->xfer = NULL;
+            if (au_mp4_scan_eof(&q->scan) == AU_MP4_HAVE_MOOV) {
+                q->pending_open = true;
+                return;
+            }
+            snprintf(q->status_msg, sizeof q->status_msg, "%s",
+                     q->scan.error[0] ? q->scan.error : "Malformed DASH stream");
+            q->pending_fail = true;
+            return;
+        }
         if (r->status != 206) {
             snprintf(q->status_msg, sizeof q->status_msg, "Server does not support HTTP Range (HTTP %d)", r->status);
             q->pending_fail = true;
@@ -338,12 +350,16 @@ static void cb_response(void *ctx, AuHttpTransfer *t, const AuHttpResponse *r)
             q->xfer = NULL;
             return;
         }
-    } else if (r->status < 200 || r->status >= 300) {
-        snprintf(q->status_msg, sizeof q->status_msg, "Video request failed (HTTP %d)", r->status);
-        q->pending_fail = true;
-        au_http_cancel(t);
-        q->xfer = NULL;
-        return;
+    } else {
+        if (r->status < 200 || r->status >= 300) {
+            snprintf(q->status_msg, sizeof q->status_msg, "Video request failed (HTTP %d)", r->status);
+            q->pending_fail = true;
+            au_http_cancel(t);
+            q->xfer = NULL;
+            return;
+        }
+        if (r->content_length > 0)
+            q->scan.total_size = (uint64_t)r->content_length;
     }
 }
 
@@ -361,7 +377,8 @@ static void cb_data(void *ctx, AuHttpTransfer *t, const void *data, size_t len)
     q->xfer = NULL;
 
     if (st == AU_MP4_NEED_RANGE) {
-        if (q->range_jumps >= 4) {
+        int max_jumps = q->scan.dash_mode ? 512 : 4;
+        if (q->range_jumps >= max_jumps) {
             snprintf(q->status_msg, sizeof q->status_msg, "Too many Range jumps searching for movie index");
             q->pending_fail = true;
             return;
@@ -747,7 +764,13 @@ void mac_qt_idle(MacQtPlayer *q)
         uint64_t off = q->pending_range_off;
         q->pending_range = false;
         au_mp4_scan_seek(&q->scan, off);
-        set_status(q, "Seeking movie index...");
+        if (q->scan.dash_mode) {
+            char msg[64];
+            snprintf(msg, sizeof msg, "Indexing DASH stream (%d)...", q->range_jumps);
+            set_status(q, msg);
+        } else {
+            set_status(q, "Seeking movie index...");
+        }
         start_http_fetch(q, q->final_url ? q->final_url : q->url, (int64_t)off);
         return;
     }
