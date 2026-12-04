@@ -16,7 +16,7 @@
 #define HAVE_STDLIB_H 1
 #define HAVE_STRING_H 1
 
-#define OPUS_HAVE_RTCD 0
+/* #undef OPUS_HAVE_RTCD */
 
 #if defined(__GNUC__) || defined(__clang__)
 #define OPUS_RESTRICT __restrict__
