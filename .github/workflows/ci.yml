@@ -81,10 +81,11 @@ jobs:
         uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6.0.0
       - name: Build plain-HTTP portal
         env:
+          GH_TOKEN: ${{ github.token }}
           VERSION: ${{ needs.ppc.outputs.version }}
           SHA: ${{ github.sha }}
         run: |
-          mkdir -p _site/files _site/setup _site/tmp-h264
+          mkdir -p _site/files _site/files/old _site/setup _site/tmp-h264
           echo "os94ever.arph.org" > _site/CNAME
 
           cp "artifacts/Milla-${VERSION}.hqx" "_site/files/Milla-${VERSION}.hqx"
@@ -92,14 +93,84 @@ jobs:
           cp "artifacts/Opus_Decoder_1.0.hqx" "_site/setup/Opus_Decoder_1.0.hqx"
           cp "artifacts/Opus_Decoder_1.0.bin" "_site/setup/Opus_Decoder_1.0.bin"
 
+          # H264 Classic 1.1 "Ocelot" (adds direct QuickTime 6 .mp4 importer) + AVCDecLib (unchanged from 1.0)
+          curl -fsSL -o _site/setup/H264_Classic_1.1.image.hqx \
+            "https://github.com/smithwicks-red/h264-classic/releases/download/v1.1/H264.Classic.1.1.image.hqx"
+          curl -fsSL -o _site/setup/H264_Decoder_1.1.hqx \
+            "https://github.com/smithwicks-red/h264-classic/releases/download/v1.1/H264.Decoder.1.1.hqx"
+          curl -fsSL -o _site/setup/H264_RELEASE_NOTES_1.1.txt \
+            "https://raw.githubusercontent.com/smithwicks-red/h264-classic/main/docs/RELEASE_NOTES-1.1.md"
           curl -fsSL -o _site/tmp-h264/H264-Classic-1.0.zip \
             "https://github.com/smithwicks-red/h264-classic/releases/download/v1.0/H264-Classic-1.0.zip"
           unzip -q -j _site/tmp-h264/H264-Classic-1.0.zip -d _site/tmp-h264/unpacked
           cp "_site/tmp-h264/unpacked/AVCDecLib.hqx" "_site/setup/AVCDecLib.hqx"
-          cp "_site/tmp-h264/unpacked/H264 Decoder 1.0.hqx" "_site/setup/H264_Decoder_1.0.hqx"
           cp "_site/tmp-h264/unpacked/READ ME FIRST.txt" "_site/setup/H264_READ_ME_FIRST.txt"
-          cp "_site/tmp-h264/unpacked/RELEASE NOTES.md" "_site/setup/H264_RELEASE_NOTES.txt"
           rm -rf _site/tmp-h264
+
+          # Mirror up to 15 previous releases over plain HTTP so Mac OS 9 can download old builds
+          python3 - <<'PY' > _site/old_rows.html
+          import json, os, html, urllib.request
+
+          repo = os.environ["GITHUB_REPOSITORY"]
+          token = os.environ["GH_TOKEN"]
+          cur_tag = "v" + os.environ["VERSION"]
+          req = urllib.request.Request(
+              f"https://api.github.com/repos/{repo}/releases?per_page=30",
+              headers={"Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json"},
+          )
+          with urllib.request.urlopen(req, timeout=30) as resp:
+              releases = json.loads(resp.read().decode("utf-8"))
+
+          rows = []
+          mirrored = 0
+          for rel in releases:
+              tag = rel.get("tag_name") or ""
+              if not tag or tag == cur_tag or rel.get("draft"):
+                  continue
+              date = (rel.get("published_at") or "")[:10]
+              title = rel.get("name") or tag
+              assets = [
+                  a for a in (rel.get("assets") or [])
+                  if a.get("name", "").endswith((".hqx", ".sea.bin"))
+                  and not a.get("name", "").startswith("Opus_Decoder")
+              ]
+              if not assets:
+                  continue
+              links = []
+              if mirrored < 15:
+                  out_dir = os.path.join("_site", "files", "old", tag)
+                  os.makedirs(out_dir, exist_ok=True)
+                  for a in assets:
+                      name = a["name"]
+                      url = a["browser_download_url"]
+                      dst = os.path.join(out_dir, name)
+                      areq = urllib.request.Request(url, headers={"User-Agent": "os94ever-portal-builder"})
+                      with urllib.request.urlopen(areq, timeout=120) as ar, open(dst, "wb") as f:
+                          while True:
+                              chunk = ar.read(1 << 16)
+                              if not chunk:
+                                  break
+                              f.write(chunk)
+                      kind = "BinHex" if name.endswith(".hqx") else "MacBinary"
+                      href = f"files/old/{html.escape(tag)}/{html.escape(name)}"
+                      links.append(f'<a href="{href}"><b>{html.escape(name)}</b></a> ({kind})')
+                  mirrored += 1
+              else:
+                  rel_url = rel.get("html_url") or f"https://github.com/{repo}/releases/tag/{tag}"
+                  links.append(f'<a href="{html.escape(rel_url)}">GitHub Release</a> (HTTPS)')
+              rows.append(
+                  f'  <tr>\n'
+                  f'    <td valign="top"><b>{html.escape(tag)}</b></td>\n'
+                  f'    <td valign="top" nowrap>{html.escape(date)}</td>\n'
+                  f'    <td valign="top">{html.escape(title)}</td>\n'
+                  f'    <td valign="top" nowrap>{"<br>".join(links)}</td>\n'
+                  f'  </tr>'
+              )
+          if not rows:
+              print('  <tr><td colspan="4">No previous builds archived yet.</td></tr>')
+          else:
+              print("\n".join(rows))
+          PY
 
           SHORT="${SHA:0:7}"
           BUILD_DATE=$(date -u +"%Y-%m-%d %H:%M UTC")
@@ -121,7 +192,7 @@ jobs:
             <tr>
               <td valign="top"><b>Milla</b></td>
               <td valign="top">${VERSION}<br><font size="-1">(${SHORT})</font></td>
-              <td valign="top">Modern web browser for Mac OS 9.1&ndash;9.2.2 (PowerPC), forked from <a href="https://github.com/matjam/aura">Aura</a>, with native TLS 1.3, QuickJS-ng JavaScript, CSS3/Grid/Flexbox, tracker blocking, and embedded QuickTime 6 HTTP MP4/H.264/AAC/Opus streaming (using reference-movie rewriting from <a href="https://github.com/smithwicks-red/h264-classic">h264-classic</a>).</td>
+              <td valign="top">Modern web browser for Mac OS 9.1&ndash;9.2.2 (PowerPC), forked from <a href="https://github.com/matjam/aura">Aura</a>, with native TLS 1.3, QuickJS-ng JavaScript, CSS3/Grid/Flexbox, tracker blocking, and embedded QuickTime 6 HTTP streaming for MP4, fragmented DASH M4A, and WebM Opus (using reference-movie rewriting from <a href="https://github.com/smithwicks-red/h264-classic">h264-classic</a>).</td>
               <td valign="top" nowrap>
                 <a href="files/Milla-${VERSION}.hqx"><b>Milla-${VERSION}.hqx</b></a> (BinHex)<br>
                 <a href="files/Milla-${VERSION}.sea.bin"><b>Milla-${VERSION}.sea.bin</b></a> (MacBinary)
@@ -147,18 +218,20 @@ jobs:
               <td valign="top">Required for video streaming (stock Mac OS 9.2.2 ships with QuickTime 5.0.2, which cannot open MP4s). Install QuickTime 6.0.3 for Mac OS 9 first (available on <a href="http://macintoshgarden.org/">Macintosh Garden</a>).</td>
             </tr>
             <tr>
-              <td valign="top"><b>3. H264-Classic 1.0</b><br><font size="-1">by <a href="https://github.com/smithwicks-red/h264-classic">Smithwicks</a></font></td>
-              <td valign="top">Playing H.264 video in QuickTime 6 &amp; Milla</td>
+              <td valign="top"><b>3. H264 Classic 1.1</b><br><font size="-1">"Ocelot" by <a href="https://github.com/smithwicks-red/h264-classic">Smithwicks</a></font></td>
+              <td valign="top">H.264 video in QuickTime 6 &amp; Milla + direct local <code>.mp4</code>/<code>.m4v</code> opening</td>
               <td valign="top">
-                Expand both files and place them in <b>System Folder:Extensions</b>, then restart:<br>
-                &bull; <a href="setup/H264_Decoder_1.0.hqx"><b>H264_Decoder_1.0.hqx</b></a> (QuickTime 6 decompressor component)<br>
-                &bull; <a href="setup/AVCDecLib.hqx"><b>AVCDecLib.hqx</b></a> (H.264 CFM library, G4 AltiVec + G3 mode)<br>
-                &bull; Docs: <a href="setup/H264_READ_ME_FIRST.txt">READ ME FIRST</a> | <a href="setup/H264_RELEASE_NOTES.txt">Release Notes</a>
+                <b>New in 1.1:</b> Adds a QuickTime 6 MP4 movie importer so local H.264 <code>.mp4</code>/<code>.m4v</code> files open directly in QuickTime Player 6 without rewrapping.<br>
+                <b>Fresh install:</b> Decode <a href="setup/H264_Classic_1.1.image.hqx"><b>H264_Classic_1.1.image.hqx</b></a> with StuffIt Expander, double-click the <code>.image</code> to mount it, copy both <b>H264 Decoder 1.1</b> and <b>AVCDecLib</b> into <b>System Folder:Extensions</b>, then restart.<br>
+                <b>Upgrading from 1.0:</b> Remove <b>H264 Decoder 1.0</b> from Extensions first (1.1 keeps the same version number, so having both causes the first one loaded to win silently), install <a href="setup/H264_Decoder_1.1.hqx"><b>H264_Decoder_1.1.hqx</b></a>, keep <b>AVCDecLib</b> (unchanged), and restart.<br>
+                &bull; Full kit: <a href="setup/H264_Classic_1.1.image.hqx"><b>H264_Classic_1.1.image.hqx</b></a> (Disk Copy image)<br>
+                &bull; Standalone files: <a href="setup/H264_Decoder_1.1.hqx"><b>H264_Decoder_1.1.hqx</b></a> | <a href="setup/AVCDecLib.hqx"><b>AVCDecLib.hqx</b></a> (G4 AltiVec + G3 mode)<br>
+                &bull; Docs: <a href="setup/H264_READ_ME_FIRST.txt">READ ME FIRST</a> | <a href="setup/H264_RELEASE_NOTES_1.1.txt">1.1 Release Notes</a>
               </td>
             </tr>
             <tr>
               <td valign="top"><b>4. Opus Decoder 1.0</b><br><font size="-1">powered by <a href="https://opus-codec.org/">libopus 1.5.2</a></font></td>
-              <td valign="top">Playing Opus audio in QuickTime 6 &amp; Milla</td>
+              <td valign="top">Playing Opus audio (MP4/MOV/WebM) in QuickTime 6 &amp; Milla</td>
               <td valign="top">
                 Expand and place <b>Opus Decoder 1.0</b> in <b>System Folder:Extensions</b>, then restart:<br>
                 &bull; <a href="setup/Opus_Decoder_1.0.hqx"><b>Opus_Decoder_1.0.hqx</b></a> (BinHex, QuickTime 6 <code>sdec</code> component)<br>
@@ -176,11 +249,23 @@ jobs:
             </tr>
           </table>
 
+          <h2>Old Builds</h2>
+          <table width="100%" border="1" cellpadding="8" cellspacing="0" bgcolor="#FFFFFF">
+            <tr bgcolor="#DDDDDD">
+              <th align="left">Release</th>
+              <th align="left">Date</th>
+              <th align="left">Build</th>
+              <th align="left">Downloads (Plain HTTP)</th>
+            </tr>
+          $(cat _site/old_rows.html)
+          </table>
+
           <hr>
-          <p><font size="-1">Updated: ${BUILD_DATE} &middot; <a href="https://github.com/Destiouj/aura">Destiouj/aura</a> (fork of <a href="https://github.com/matjam/aura">matjam/aura</a>) &middot; H.264 decoder &amp; QuickTime MP4 reference-movie format by <a href="https://github.com/smithwicks-red/h264-classic">smithwicks-red/h264-classic</a> &middot; Opus decoder powered by <a href="https://opus-codec.org/">libopus</a> (BSD-3-Clause)</font></p>
+          <p><font size="-1">Updated: ${BUILD_DATE} &middot; <a href="https://github.com/Destiouj/milla-v">Destiouj/milla-v</a> (fork of <a href="https://github.com/matjam/aura">matjam/aura</a>) &middot; H.264 decoder &amp; QuickTime MP4 reference-movie format by <a href="https://github.com/smithwicks-red/h264-classic">smithwicks-red/h264-classic</a> &middot; Opus decoder powered by <a href="https://opus-codec.org/">libopus</a> (BSD-3-Clause)</font></p>
           </body>
           </html>
           EOF
+          rm -f _site/old_rows.html
       - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
         with:
