@@ -317,6 +317,21 @@ def unpack(data):
     return name, out
 
 
+def extract_app(sea_path, out_path):
+    with open(sea_path, "rb") as f:
+        m = macbinary_read(f.read(), sea_path)
+    _, entries = unpack(m["data"])
+    for kind, p, ftype, creator, flags, date, data, rsrc in entries:
+        if kind == 1 and ftype == b"APPL" and creator == b"AURA":
+            name = p.split(b":")[-1]
+            out = macbinary_write(name, ftype, creator, flags, data, rsrc, date)
+            with open(out_path, "wb") as wf:
+                wf.write(out)
+            print("%s -> %s (%d KB)" % (sea_path, out_path, len(out) // 1024))
+            return
+    raise Error("%s: no APPL/AURA binary found in archive" % sea_path)
+
+
 def listing(path):
     with open(path, "rb") as f:
         m = macbinary_read(f.read(), path)
@@ -465,6 +480,8 @@ def main():
                     help="the date of every file, in seconds since 1970")
     ap.add_argument("--list", action="store_true",
                     help="check and list a finished file")
+    ap.add_argument("--extract-app", action="store_true",
+                    help="extract the standalone APPL MacBinary from a .sea.bin")
     ap.add_argument("--self-test", action="store_true")
     ap.add_argument("paths", nargs="*", metavar="PATH")
     args = ap.parse_args()
@@ -475,6 +492,10 @@ def main():
             if len(args.paths) != 1:
                 ap.error("--list takes one file")
             listing(args.paths[0])
+        elif args.extract_app:
+            if len(args.paths) != 2:
+                ap.error("--extract-app takes IN.sea.bin OUT.app.bin")
+            extract_app(args.paths[0], args.paths[1])
         else:
             if len(args.paths) != 2:
                 ap.error("give DISTFOLDER and OUT.bin")

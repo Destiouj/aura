@@ -91,6 +91,7 @@ static const Key keys[] = {
     S("zoom.sites", zoom_sites),
     S("cookies.sites", cookie_sites),
     B("links.external_new_window", external_new_window),
+    B("updates.check_on_startup", check_updates),
     S("blocking.lists", block_lists),
     S("blocking.custom", block_custom),
     S("blocking.allow", block_allow),
@@ -181,6 +182,7 @@ void au_prefs_init(AuPrefs *p)
     p->unload_idle_kb = 16384;
     p->unload_idle_minutes = 30;
     p->unload_restored = true;
+    p->check_updates = true;
 }
 
 void au_prefs_free(AuPrefs *p)

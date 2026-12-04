@@ -142,6 +142,8 @@ typedef struct AuPrefs {
     /* URLs other applications open (the GURL Apple event) go to a new
      * window rather than a new tab in the front window. */
     bool external_new_window;
+    /* Check http://os94ever.arph.org/updates.txt on startup for newer builds. */
+    bool check_updates;
 
     /* Content blocking (block_trackers is the switch; src/net/blocklist.h).
      * block_lists: ids of the catalogue lists in use, separated by spaces.

@@ -47,12 +47,13 @@ jobs:
           TAG="v${VERSION}"
           HQX="artifacts/Milla-${VERSION}.hqx"
           SEA="artifacts/Milla-${VERSION}.sea.bin"
+          APP="artifacts/Milla-${VERSION}.app.bin"
           OPUS_HQX="artifacts/Opus_Decoder_1.0.hqx"
           OPUS_BIN="artifacts/Opus_Decoder_1.0.bin"
           if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            gh release upload "$TAG" "$HQX" "$SEA" "$OPUS_HQX" "$OPUS_BIN" --repo "$GITHUB_REPOSITORY" --clobber
+            gh release upload "$TAG" "$HQX" "$SEA" "$APP" "$OPUS_HQX" "$OPUS_BIN" --repo "$GITHUB_REPOSITORY" --clobber
           else
-            gh release create "$TAG" "$HQX" "$SEA" "$OPUS_HQX" "$OPUS_BIN" \
+            gh release create "$TAG" "$HQX" "$SEA" "$APP" "$OPUS_HQX" "$OPUS_BIN" \
               --repo "$GITHUB_REPOSITORY" \
               --target "$SHA" \
               --title "Milla ${VERSION} (${SHORT})" \
@@ -73,6 +74,7 @@ jobs:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           path: artifacts
@@ -85,11 +87,12 @@ jobs:
           VERSION: ${{ needs.ppc.outputs.version }}
           SHA: ${{ github.sha }}
         run: |
-          mkdir -p _site/files _site/files/old _site/setup _site/tmp-h264
+          mkdir -p _site/files _site/files/old _site/files/app _site/setup _site/tmp-h264
           echo "os94ever.arph.org" > _site/CNAME
 
           cp "artifacts/Milla-${VERSION}.hqx" "_site/files/Milla-${VERSION}.hqx"
           cp "artifacts/Milla-${VERSION}.sea.bin" "_site/files/Milla-${VERSION}.sea.bin"
+          cp "artifacts/Milla-${VERSION}.app.bin" "_site/files/app/Milla-${VERSION}.app.bin"
           cp "artifacts/Opus_Decoder_1.0.hqx" "_site/setup/Opus_Decoder_1.0.hqx"
           cp "artifacts/Opus_Decoder_1.0.bin" "_site/setup/Opus_Decoder_1.0.bin"
 
@@ -107,13 +110,24 @@ jobs:
           cp "_site/tmp-h264/unpacked/READ ME FIRST.txt" "_site/setup/H264_READ_ME_FIRST.txt"
           rm -rf _site/tmp-h264
 
-          # Mirror up to 15 previous releases over plain HTTP so Mac OS 9 can download old builds
+          # Mirror up to 12 previous releases over plain HTTP + build updates.txt manifest
           python3 - <<'PY' > _site/old_rows.html
-          import json, os, html, urllib.request
+          import json, os, re, html, subprocess, urllib.request, datetime
 
           repo = os.environ["GITHUB_REPOSITORY"]
           token = os.environ["GH_TOKEN"]
-          cur_tag = "v" + os.environ["VERSION"]
+          cur_ver = os.environ["VERSION"]
+          cur_sha = os.environ["SHA"][:7]
+          cur_tag = "v" + cur_ver
+          cur_date = datetime.datetime.utcnow().strftime("%Y-%m-%d")
+          cur_app = os.path.join("_site", "files", "app", f"Milla-{cur_ver}.app.bin")
+
+          manifest = [
+              "# Milla Mac OS 9 in-app updater manifest",
+              "# version|sha|date|size|url",
+              f"{cur_ver}|{cur_sha}|{cur_date}|{os.path.getsize(cur_app)}|http://os94ever.arph.org/files/app/Milla-{cur_ver}.app.bin",
+          ]
+
           req = urllib.request.Request(
               f"https://api.github.com/repos/{repo}/releases?per_page=30",
               headers={"Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json"},
@@ -129,15 +143,18 @@ jobs:
                   continue
               date = (rel.get("published_at") or "")[:10]
               title = rel.get("name") or tag
+              all_assets = rel.get("assets") or []
               assets = [
-                  a for a in (rel.get("assets") or [])
+                  a for a in all_assets
                   if a.get("name", "").endswith((".hqx", ".sea.bin"))
                   and not a.get("name", "").startswith("Opus_Decoder")
               ]
+              app_asset = next((a for a in all_assets if a.get("name", "").endswith(".app.bin")), None)
               if not assets:
                   continue
               links = []
-              if mirrored < 15:
+              sea_local = None
+              if mirrored < 12:
                   out_dir = os.path.join("_site", "files", "old", tag)
                   os.makedirs(out_dir, exist_ok=True)
                   for a in assets:
@@ -151,9 +168,41 @@ jobs:
                               if not chunk:
                                   break
                               f.write(chunk)
+                      if name.endswith(".sea.bin"):
+                          sea_local = dst
                       kind = "BinHex" if name.endswith(".hqx") else "MacBinary"
                       href = f"files/old/{html.escape(tag)}/{html.escape(name)}"
                       links.append(f'<a href="{href}"><b>{html.escape(name)}</b></a> ({kind})')
+
+                  # Also provide standalone .app.bin for in-app downgrade/switch
+                  ver_str = tag[1:] if tag.startswith("v") else tag
+                  if re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", ver_str):
+                      app_name = f"Milla-{ver_str}.app.bin"
+                      app_dst = os.path.join("_site", "files", "app", app_name)
+                      app_ok = False
+                      if app_asset:
+                          areq = urllib.request.Request(app_asset["browser_download_url"],
+                                                        headers={"User-Agent": "os94ever-portal-builder"})
+                          with urllib.request.urlopen(areq, timeout=120) as ar, open(app_dst, "wb") as f:
+                              while True:
+                                  chunk = ar.read(1 << 16)
+                                  if not chunk:
+                                      break
+                                  f.write(chunk)
+                          app_ok = True
+                      elif sea_local:
+                          try:
+                              subprocess.run(["python3", "tools/make-sea.py", "--extract-app", sea_local, app_dst],
+                                             check=True, stdout=subprocess.DEVNULL)
+                              app_ok = True
+                          except Exception:
+                              app_ok = False
+                      if app_ok and os.path.exists(app_dst):
+                          msha = re.search(r"\(([0-9a-f]{7})\)", title)
+                          sha7 = msha.group(1) if msha else tag
+                          manifest.append(
+                              f"{ver_str}|{sha7}|{date}|{os.path.getsize(app_dst)}|http://os94ever.arph.org/files/app/{app_name}"
+                          )
                   mirrored += 1
               else:
                   rel_url = rel.get("html_url") or f"https://github.com/{repo}/releases/tag/{tag}"
@@ -166,6 +215,8 @@ jobs:
                   f'    <td valign="top" nowrap>{"<br>".join(links)}</td>\n'
                   f'  </tr>'
               )
+          with open(os.path.join("_site", "updates.txt"), "w", encoding="utf-8") as mf:
+              mf.write("\n".join(manifest) + "\n")
           if not rows:
               print('  <tr><td colspan="4">No previous builds archived yet.</td></tr>')
           else:

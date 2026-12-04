@@ -75,6 +75,8 @@ static const AuPrefDesc descs[AU_PREF_COUNT] = {
     D_CHECK_CAP(EXTERNAL_NEW_WINDOW, GENERAL, "links.external_new_window", "Links from other applications:",
               "Open in a new window (else in a new tab)", external_new_window),
     D_ACTION(DEFAULT_BROWSER, GENERAL, "Make Milla the Default Browser", AU_PREF_STATUS),
+    D_CHECK_CAP(CHECK_UPDATES, GENERAL, "updates.check_on_startup", "Updates:", "Check for updates on startup",
+                check_updates),
     /* Fonts */
     D_FONT(FONT_SERIF, "fonts.serif", "Serif:", font_serif),
     D_FONT(FONT_SANS, "fonts.sans_serif", "Sans-serif:", font_sans),

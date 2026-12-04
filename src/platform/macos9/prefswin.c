@@ -20,13 +20,14 @@
  * user pane per tab, which is shown or hidden as the tab changes. */
 #include "mac.h"
 #include "blocking_mac.h"
+#include "updater_mac.h"
 #include "browser/prefs_ui.h"
 
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
-enum { kW = 616, kH = 392 }; /* fits a 640 by 480 screen; seven tabs need the width */
+enum { kW = 616, kH = 424 }; /* fits a 640 by 480 screen; seven tabs + General updater */
 enum { NPANES = AU_PREF_SECTION_COUNT };
 
 /* ---- Layout ----
@@ -57,15 +58,16 @@ enum { L = 30, X = 170, R = 530 }; /* label column, value column, right edge */
 /* 155 was the Blocking pane's update menu before the descriptions. */
 static const Hint hints[] = {
     /* id                              cx  cy  cw    x    y    w   h   x2   w2   ux   uw   sx   sy   sw  menu flags */
-    {AU_PREF_HOME_PAGE,                 L, 52, 130,   X,  52, R - X - 130, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0},
-    {AU_PREF_USE_CURRENT_PAGE,          0, 0, 0,  R - 120, 52, 120, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0},
-    {AU_PREF_STARTUP,                   L, 86, 130,   X,  86, 220, 0, 0, 0, 0, 0, 0, 0, 0, 150, 0},
-    {AU_PREF_TAB_POSITION,              L, 120, 130,  X, 121, 160, 0, X + 170, 180, 0, 0, 0, 0, 0, 0, 0},
-    {AU_PREF_APPEARANCE,                L, 154, 130,  X, 154, 160, 0, 0, 0, 0, 0, 0, 0, 0, 158, 0},
-    {AU_PREF_SEARCH,                    L, 188, 130,  X, 188, R - X, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0},
-    {AU_PREF_SEARCH_NOTE,               0, 0, 0,      X, 212, R - X, 30, 0, 0, 0, 0, 0, 0, 0, 0, 0},
-    {AU_PREF_EXTERNAL_NEW_WINDOW,       L, 248, 130,  X, 249, R - X, 0, 0, 0, 0, 0, 0, 0, 0, 0, H_TWO_LINES},
-    {AU_PREF_DEFAULT_BROWSER,           0, 0, 0,      X, 282, 220, 0, 0, 0, 0, 0, X + 230, 285, R - X - 230, 0, 0},
+    {AU_PREF_HOME_PAGE,                 L, 50, 130,   X,  50, R - X - 130, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0},
+    {AU_PREF_USE_CURRENT_PAGE,          0, 0, 0,  R - 120, 50, 120, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0},
+    {AU_PREF_STARTUP,                   L, 80, 130,   X,  80, 220, 0, 0, 0, 0, 0, 0, 0, 0, 150, 0},
+    {AU_PREF_TAB_POSITION,              L, 110, 130,  X, 111, 160, 0, X + 170, 180, 0, 0, 0, 0, 0, 0, 0},
+    {AU_PREF_APPEARANCE,                L, 140, 130,  X, 140, 160, 0, 0, 0, 0, 0, 0, 0, 0, 158, 0},
+    {AU_PREF_SEARCH,                    L, 170, 130,  X, 170, R - X, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0},
+    {AU_PREF_SEARCH_NOTE,               0, 0, 0,      X, 194, R - X, 26, 0, 0, 0, 0, 0, 0, 0, 0, 0},
+    {AU_PREF_EXTERNAL_NEW_WINDOW,       L, 224, 130,  X, 225, R - X, 0, 0, 0, 0, 0, 0, 0, 0, 0, H_TWO_LINES},
+    {AU_PREF_DEFAULT_BROWSER,           0, 0, 0,      X, 256, 220, 0, 0, 0, 0, 0, X + 230, 259, R - X - 230, 0, 0},
+    {AU_PREF_CHECK_UPDATES,             L, 288, 130,  X, 288, R - X, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0},
     {AU_PREF_FONT_SERIF,                L, 52, 130,   X,  52, 220, 0, 0, 0, 0, 0, 0, 0, 0, 152, 0},
     {AU_PREF_FONT_SANS,                 L, 84, 130,   X,  84, 220, 0, 0, 0, 0, 0, 0, 0, 0, 153, 0},
     {AU_PREF_FONT_MONO,                 L, 116, 130,  X, 116, 220, 0, 0, 0, 0, 0, 0, 0, 0, 154, 0},
@@ -333,6 +335,7 @@ static void build(PrefsWin *p)
     short list_end = 0;
     for (int i = 0; i < AU_PREF_COUNT; i++)
         build_item(p, (AuPrefId)i, &list_end);
+    prefs_updater_build(p->base.win, p->panes[AU_PREF_SECTION_GENERAL], 312);
 }
 
 /* ---- Values ---- */
@@ -581,6 +584,7 @@ static void pw_close(MacWin *mw)
 {
     PrefsWin *p = (PrefsWin *)mw;
     prefs_blocking_close();
+    prefs_updater_close();
     DisposeWindow(mw->win);
     for (size_t i = 0; i < sizeof hints / sizeof hints[0]; i++) {
         MenuHandle m = hints[i].menu ? GetMenuHandle(hints[i].menu) : NULL;
@@ -725,6 +729,8 @@ static void pw_click(MacWin *mw, EventRecord *ev)
         return;
     }
     if (id == AU_PREF_NONE) {
+        if (prefs_updater_click(c))
+            return;
         if (prefs_blocking_click(c)) {
             apply_live(p);
             blocking_changed(p);
@@ -805,6 +811,8 @@ static bool pw_edit(MacWin *mw, int item)
 static void pw_idle(MacWin *mw)
 {
     PrefsWin *p = (PrefsWin *)mw;
+    if (p->pane == AU_PREF_SECTION_GENERAL)
+        prefs_updater_idle(mw->win);
     if (p->pane == AU_PREF_SECTION_BLOCKING && prefs_blocking_due()) {
         GrafPtr saved;
         GetPort(&saved);
@@ -860,9 +868,11 @@ void prefswin_show(void)
     p->focus = AU_PREF_NONE;
     p->last_click = AU_PREF_NONE;
     Rect screen = qd.screenBits.bounds, wr;
-    int x = (screen.right - kW) / 2, y = 60;
+    int x = (screen.right - kW) / 2, y = (screen.bottom - kH) / 2;
     if (x < 4)
         x = 4;
+    if (y < 42)
+        y = 42;
     SetRect(&wr, (short)x, (short)y, (short)(x + kW), (short)(y + kH));
     WindowPtr win = NewCWindow(NULL, &wr, (ConstStr255Param) "\pPreferences", false, kMovableModalProc,
                                (WindowPtr)-1, false, (long)p);

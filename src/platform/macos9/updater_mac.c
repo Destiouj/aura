@@ -1,0 +1,1016 @@
+/* Native Mac OS 9 in-app updater and build switcher. See updater_mac.h. */
+#include "updater_mac.h"
+
+#include "browser/credits.h"
+#include "mac.h"
+#include "net/net.h"
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#define UPDATER_MANIFEST_URL "http://os94ever.arph.org/updates.txt"
+#define UPDATER_MAX_BUILDS   24
+#define UPDATER_POPUP_MENU   164
+
+typedef struct UpBuild {
+    char version[32];
+    char sha[16];
+    char date[16];
+    uint32_t size;
+    char url[256];
+} UpBuild;
+
+typedef enum {
+    UP_IDLE = 0,
+    UP_CHECKING,
+    UP_DOWNLOADING
+} UpState;
+
+typedef struct Updater {
+    UpState state;
+    bool loaded_once;
+    bool startup_prompt;
+    bool cleanup_old_pending;
+    unsigned long cleanup_after_tick;
+
+    /* Parsed manifest entries (newest first) */
+    UpBuild builds[UPDATER_MAX_BUILDS];
+    int nbuilds;
+
+    /* Active HTTP transfer (manifest check or binary download) */
+    AuHttpTransfer *xfer;
+    AuBuf manifest_buf;
+
+    /* Target build being installed */
+    int target_idx;
+    uint32_t dl_received;
+    uint32_t dl_total;
+    uint32_t dl_last_kb;
+
+    /* Streaming MacBinary II decoder state */
+    int mb_phase; /* 0=hdr 1=data 2=dpad 3=rsrc 4=done */
+    uint8_t mb_hdr[128];
+    size_t mb_hdr_len;
+    uint32_t mb_dlen;
+    uint32_t mb_dpad;
+    uint32_t mb_rlen;
+    uint32_t mb_pos;
+    uint32_t mb_df_written;
+    uint32_t mb_rf_written;
+    uint16_t mb_flags;
+    FSSpec app_spec;
+    FSSpec new_spec;
+    short df_ref;
+    short rf_ref;
+
+    /* Deferred actions handled in mac_updater_idle() (never inside au_net_pump) */
+    bool pending_prompt;
+    bool pending_apply;
+    bool pending_fail;
+    char err_msg[160];
+
+    /* Relaunch target triggered right before main() returns */
+    bool relaunch_pending;
+    FSSpec relaunch_spec;
+
+    /* Status text shown in Preferences -> General */
+    char status[128];
+    unsigned long status_gen;
+
+    /* Embedded Preferences -> General controls (NULL when Preferences closed) */
+    WindowPtr prefs_win;
+    ControlHandle prefs_pane;
+    ControlHandle btn_check;
+    ControlHandle lbl_status;
+    ControlHandle lbl_switch;
+    ControlHandle pop_builds;
+    ControlHandle btn_install;
+    unsigned long shown_gen;
+    int shown_nbuilds;
+    bool shown_busy;
+} Updater;
+
+static Updater g_up;
+
+/* ---- Helpers ---- */
+
+static uint16_t rd16_be(const uint8_t *p)
+{
+    return (uint16_t)(((uint16_t)p[0] << 8) | p[1]);
+}
+
+static uint32_t rd32_be(const uint8_t *p)
+{
+    return ((uint32_t)p[0] << 24) | ((uint32_t)p[1] << 16) | ((uint32_t)p[2] << 8) | p[3];
+}
+
+static uint16_t crc16_xmodem(const uint8_t *data, size_t len)
+{
+    uint16_t crc = 0;
+    for (size_t i = 0; i < len; i++) {
+        crc ^= (uint16_t)((uint16_t)data[i] << 8);
+        for (int b = 0; b < 8; b++) {
+            if (crc & 0x8000u)
+                crc = (uint16_t)((crc << 1) ^ 0x1021u);
+            else
+                crc = (uint16_t)(crc << 1);
+        }
+    }
+    return crc;
+}
+
+static void parse_semver(const char *s, int *maj, int *min, int *pat)
+{
+    *maj = *min = *pat = 0;
+    if (!s)
+        return;
+    if (*s == 'v' || *s == 'V')
+        s++;
+    sscanf(s, "%d.%d.%d", maj, min, pat);
+}
+
+/* Returns >0 if a > b, <0 if a < b, 0 if equal. */
+static int compare_ver(const char *a, const char *b)
+{
+    int a1, a2, a3, b1, b2, b3;
+    parse_semver(a, &a1, &a2, &a3);
+    parse_semver(b, &b1, &b2, &b3);
+    if (a1 != b1)
+        return a1 - b1;
+    if (a2 != b2)
+        return a2 - b2;
+    return a3 - b3;
+}
+
+static bool get_running_app_spec(FSSpec *out)
+{
+    ProcessSerialNumber psn;
+    if (GetCurrentProcess(&psn) != noErr)
+        return false;
+    ProcessInfoRec info;
+    memset(&info, 0, sizeof info);
+    info.processInfoLength = sizeof info;
+    info.processAppSpec = out;
+    return GetProcessInformation(&psn, &info) == noErr;
+}
+
+static void set_status_text(const char *msg)
+{
+    snprintf(g_up.status, sizeof g_up.status, "%s", msg ? msg : "");
+    g_up.status_gen++;
+}
+
+static void show_err_alert(const char *msg)
+{
+    Str255 p;
+    mac_pstr(msg ? msg : "Update failed.", p);
+    ParamText(p, (ConstStringPtr) "\p", (ConstStringPtr) "\p", (ConstStringPtr) "\p");
+    InitCursor();
+    StopAlert(132, NULL);
+}
+
+static void close_staging_files(bool delete_new)
+{
+    if (g_up.df_ref) {
+        FSClose(g_up.df_ref);
+        g_up.df_ref = 0;
+    }
+    if (g_up.rf_ref) {
+        FSClose(g_up.rf_ref);
+        g_up.rf_ref = 0;
+    }
+    if (delete_new && g_up.new_spec.name[0]) {
+        FSpDelete(&g_up.new_spec);
+        g_up.new_spec.name[0] = 0;
+    }
+}
+
+static void cancel_active_transfer(void)
+{
+    if (g_up.xfer) {
+        au_http_cancel(g_up.xfer);
+        g_up.xfer = NULL;
+    }
+    au_buf_free(&g_up.manifest_buf);
+    au_buf_init(&g_up.manifest_buf);
+    close_staging_files(true);
+    g_up.state = UP_IDLE;
+    g_up.pending_prompt = false;
+    g_up.pending_apply = false;
+    g_up.pending_fail = false;
+}
+
+/* ---- Manifest parser (version|sha|date|size|url per line) ---- */
+
+static void parse_manifest(const char *text, size_t len)
+{
+    g_up.nbuilds = 0;
+    size_t pos = 0;
+    while (pos < len && g_up.nbuilds < UPDATER_MAX_BUILDS) {
+        size_t eol = pos;
+        while (eol < len && text[eol] != '\n' && text[eol] != '\r')
+            eol++;
+        size_t llen = eol - pos;
+        if (llen > 0 && text[pos] != '#') {
+            char line[384];
+            if (llen >= sizeof line)
+                llen = sizeof(line) - 1;
+            memcpy(line, text + pos, llen);
+            line[llen] = 0;
+
+            char *p1 = strchr(line, '|');
+            char *p2 = p1 ? strchr(p1 + 1, '|') : NULL;
+            char *p3 = p2 ? strchr(p2 + 1, '|') : NULL;
+            char *p4 = p3 ? strchr(p3 + 1, '|') : NULL;
+            if (p1 && p2 && p3 && p4) {
+                *p1 = *p2 = *p3 = *p4 = 0;
+                const char *ver = line;
+                const char *sha = p1 + 1;
+                const char *date = p2 + 1;
+                const char *szs = p3 + 1;
+                const char *url = p4 + 1;
+                if (ver[0] && url[0]) {
+                    UpBuild *b = &g_up.builds[g_up.nbuilds++];
+                    memset(b, 0, sizeof *b);
+                    snprintf(b->version, sizeof b->version, "%s", ver);
+                    snprintf(b->sha, sizeof b->sha, "%s", sha);
+                    snprintf(b->date, sizeof b->date, "%s", date);
+                    b->size = (uint32_t)strtoul(szs, NULL, 10);
+                    snprintf(b->url, sizeof b->url, "%s", url);
+                }
+            }
+        }
+        pos = eol;
+        while (pos < len && (text[pos] == '\n' || text[pos] == '\r'))
+            pos++;
+    }
+    g_up.loaded_once = true;
+}
+
+/* ---- Manifest HTTP fetch ---- */
+
+static void man_cb_response(void *ctx, AuHttpTransfer *t, const AuHttpResponse *r)
+{
+    (void)ctx;
+    if (t != g_up.xfer)
+        return;
+    if (r->status < 200 || r->status >= 300) {
+        snprintf(g_up.err_msg, sizeof g_up.err_msg, "Update check failed (HTTP %d).", r->status);
+        g_up.pending_fail = true;
+        au_http_cancel(t);
+        g_up.xfer = NULL;
+    }
+}
+
+static void man_cb_data(void *ctx, AuHttpTransfer *t, const void *data, size_t len)
+{
+    (void)ctx;
+    if (t != g_up.xfer || g_up.pending_fail)
+        return;
+    if (g_up.manifest_buf.len + len > 65536u) {
+        snprintf(g_up.err_msg, sizeof g_up.err_msg, "Update manifest too large.");
+        g_up.pending_fail = true;
+        au_http_cancel(t);
+        g_up.xfer = NULL;
+        return;
+    }
+    au_buf_append(&g_up.manifest_buf, data, len);
+}
+
+static void man_cb_done(void *ctx, AuHttpTransfer *t, AuNetError err)
+{
+    (void)ctx;
+    if (t != g_up.xfer)
+        return;
+    g_up.xfer = NULL;
+    g_up.state = UP_IDLE;
+    if (g_up.pending_fail)
+        return;
+
+    if (err != AU_NET_OK) {
+        if (!g_up.startup_prompt) {
+            snprintf(g_up.status, sizeof g_up.status, "Check failed: %s", au_net_error_name(err));
+            g_up.status_gen++;
+        } else {
+            snprintf(g_up.status, sizeof g_up.status, "Version %s (offline)", AU_VERSION);
+            g_up.status_gen++;
+        }
+        au_buf_free(&g_up.manifest_buf);
+        au_buf_init(&g_up.manifest_buf);
+        return;
+    }
+
+    parse_manifest(g_up.manifest_buf.data ? g_up.manifest_buf.data : "", g_up.manifest_buf.len);
+    au_buf_free(&g_up.manifest_buf);
+    au_buf_init(&g_up.manifest_buf);
+
+    if (g_up.nbuilds == 0) {
+        set_status_text("No builds found on server.");
+        return;
+    }
+
+    if (compare_ver(g_up.builds[0].version, AU_VERSION) > 0) {
+        char msg[128];
+        snprintf(msg, sizeof msg, "Update %s available (current: %s)", g_up.builds[0].version, AU_VERSION);
+        set_status_text(msg);
+        if (g_up.startup_prompt)
+            g_up.pending_prompt = true;
+    } else {
+        char msg[128];
+        snprintf(msg, sizeof msg, "Milla %s is up to date", AU_VERSION);
+        set_status_text(msg);
+    }
+}
+
+static void start_manifest_check(bool prompt_on_newer)
+{
+    if (g_up.state != UP_IDLE)
+        return;
+    AuNet *net = g_app ? au_app_net(g_app) : NULL;
+    if (!net) {
+        set_status_text("Network not ready.");
+        return;
+    }
+
+    g_up.state = UP_CHECKING;
+    g_up.startup_prompt = prompt_on_newer;
+    g_up.pending_prompt = false;
+    g_up.pending_fail = false;
+    g_up.err_msg[0] = 0;
+    au_buf_free(&g_up.manifest_buf);
+    au_buf_init(&g_up.manifest_buf);
+    set_status_text("Checking for updates...");
+
+    AuHttpRequest rq;
+    au_http_request_init(&rq, UPDATER_MANIFEST_URL);
+    rq.dest = AU_DEST_EMPTY;
+    rq.mode = AU_MODE_NO_CORS;
+    rq.no_cache = true;
+    rq.allow_http_fallback = true;
+    rq.total_timeout_ms = 20000;
+
+    AuHttpCallbacks cb;
+    memset(&cb, 0, sizeof cb);
+    cb.response = man_cb_response;
+    cb.data = man_cb_data;
+    cb.done = man_cb_done;
+
+    g_up.xfer = au_http_start(net, &rq, &cb);
+    au_http_request_free(&rq);
+    if (!g_up.xfer) {
+        g_up.state = UP_IDLE;
+        set_status_text("Could not start update check.");
+    }
+}
+
+/* ---- Streaming MacBinary II download & binary replacement ---- */
+
+static bool begin_staging_file(void)
+{
+    if (!get_running_app_spec(&g_up.app_spec)) {
+        snprintf(g_up.err_msg, sizeof g_up.err_msg, "Could not locate the running Milla application.");
+        return false;
+    }
+    OSErr err = FSMakeFSSpec(g_up.app_spec.vRefNum, g_up.app_spec.parID, (ConstStr255Param) "\pMilla.new",
+                             &g_up.new_spec);
+    if (err == noErr)
+        FSpDelete(&g_up.new_spec);
+    else if (err != fnfErr) {
+        snprintf(g_up.err_msg, sizeof g_up.err_msg, "Could not prepare Milla.new (error %d).", (int)err);
+        return false;
+    }
+    err = FSpCreate(&g_up.new_spec, 'AURA', 'APPL', smSystemScript);
+    if (err != noErr) {
+        snprintf(g_up.err_msg, sizeof g_up.err_msg, "Could not create Milla.new in Milla's folder (error %d).",
+                 (int)err);
+        g_up.new_spec.name[0] = 0;
+        return false;
+    }
+    err = FSpOpenDF(&g_up.new_spec, fsRdWrPerm, &g_up.df_ref);
+    if (err != noErr) {
+        close_staging_files(true);
+        snprintf(g_up.err_msg, sizeof g_up.err_msg, "Could not open Milla.new data fork (error %d).", (int)err);
+        return false;
+    }
+    err = FSpOpenRF(&g_up.new_spec, fsRdWrPerm, &g_up.rf_ref);
+    if (err != noErr) {
+        close_staging_files(true);
+        snprintf(g_up.err_msg, sizeof g_up.err_msg, "Could not open Milla.new resource fork (error %d).", (int)err);
+        return false;
+    }
+    return true;
+}
+
+static bool feed_macbinary(const uint8_t *data, size_t len)
+{
+    size_t i = 0;
+    while (i < len) {
+        if (g_up.mb_phase == 0) {
+            size_t need = 128u - g_up.mb_hdr_len;
+            size_t take = (len - i) < need ? (len - i) : need;
+            memcpy(g_up.mb_hdr + g_up.mb_hdr_len, data + i, take);
+            g_up.mb_hdr_len += take;
+            i += take;
+            if (g_up.mb_hdr_len < 128u)
+                continue;
+
+            const uint8_t *h = g_up.mb_hdr;
+            uint16_t got_crc = rd16_be(h + 124);
+            uint16_t exp_crc = crc16_xmodem(h, 124);
+            if (h[0] != 0 || h[74] != 0 || h[1] < 1 || h[1] > 63 || got_crc != exp_crc) {
+                snprintf(g_up.err_msg, sizeof g_up.err_msg, "Downloaded binary failed MacBinary II CRC check.");
+                return false;
+            }
+            if (memcmp(h + 65, "APPL", 4) != 0 || memcmp(h + 69, "AURA", 4) != 0) {
+                snprintf(g_up.err_msg, sizeof g_up.err_msg, "Downloaded file is not a valid Milla application.");
+                return false;
+            }
+            g_up.mb_dlen = rd32_be(h + 83);
+            g_up.mb_rlen = rd32_be(h + 87);
+            g_up.mb_dpad = ((g_up.mb_dlen + 127u) / 128u) * 128u;
+            g_up.mb_flags = (uint16_t)(((uint16_t)h[73] << 8) | h[101]);
+            if (g_up.mb_dlen < 65536u || g_up.mb_rlen < 256u) {
+                snprintf(g_up.err_msg, sizeof g_up.err_msg, "Downloaded binary has invalid fork lengths.");
+                return false;
+            }
+            if (!begin_staging_file())
+                return false;
+            g_up.mb_pos = 0;
+            g_up.mb_df_written = 0;
+            g_up.mb_rf_written = 0;
+            g_up.mb_phase = 1;
+        } else if (g_up.mb_phase == 1) {
+            uint32_t rem = g_up.mb_dlen - g_up.mb_pos;
+            size_t take = (len - i) < (size_t)rem ? (len - i) : (size_t)rem;
+            long cnt = (long)take;
+            OSErr err = FSWrite(g_up.df_ref, &cnt, data + i);
+            if (err != noErr || cnt != (long)take) {
+                snprintf(g_up.err_msg, sizeof g_up.err_msg, "Disk write error (%d) writing data fork.", (int)err);
+                return false;
+            }
+            g_up.mb_pos += (uint32_t)take;
+            g_up.mb_df_written += (uint32_t)take;
+            i += take;
+            if (g_up.mb_pos >= g_up.mb_dlen)
+                g_up.mb_phase = (g_up.mb_dpad > g_up.mb_dlen) ? 2 : 3;
+        } else if (g_up.mb_phase == 2) {
+            uint32_t rem = g_up.mb_dpad - g_up.mb_pos;
+            size_t take = (len - i) < (size_t)rem ? (len - i) : (size_t)rem;
+            g_up.mb_pos += (uint32_t)take;
+            i += take;
+            if (g_up.mb_pos >= g_up.mb_dpad) {
+                g_up.mb_pos = 0;
+                g_up.mb_phase = 3;
+            }
+        } else if (g_up.mb_phase == 3) {
+            uint32_t rem = g_up.mb_rlen - g_up.mb_pos;
+            size_t take = (len - i) < (size_t)rem ? (len - i) : (size_t)rem;
+            long cnt = (long)take;
+            OSErr err = FSWrite(g_up.rf_ref, &cnt, data + i);
+            if (err != noErr || cnt != (long)take) {
+                snprintf(g_up.err_msg, sizeof g_up.err_msg, "Disk write error (%d) writing resource fork.", (int)err);
+                return false;
+            }
+            g_up.mb_pos += (uint32_t)take;
+            g_up.mb_rf_written += (uint32_t)take;
+            i += take;
+            if (g_up.mb_pos >= g_up.mb_rlen)
+                g_up.mb_phase = 4;
+        } else {
+            /* Trailing MacBinary block padding */
+            i = len;
+        }
+    }
+    return true;
+}
+
+static void dl_cb_response(void *ctx, AuHttpTransfer *t, const AuHttpResponse *r)
+{
+    (void)ctx;
+    if (t != g_up.xfer)
+        return;
+    if (r->status < 200 || r->status >= 300) {
+        snprintf(g_up.err_msg, sizeof g_up.err_msg, "Download failed (HTTP %d).", r->status);
+        g_up.pending_fail = true;
+        au_http_cancel(t);
+        g_up.xfer = NULL;
+        return;
+    }
+    if (r->content_length > 0)
+        g_up.dl_total = (uint32_t)r->content_length;
+}
+
+static void dl_cb_data(void *ctx, AuHttpTransfer *t, const void *data, size_t len)
+{
+    (void)ctx;
+    if (t != g_up.xfer || g_up.pending_fail || g_up.pending_apply)
+        return;
+    if (!feed_macbinary((const uint8_t *)data, len)) {
+        g_up.pending_fail = true;
+        au_http_cancel(t);
+        g_up.xfer = NULL;
+        return;
+    }
+    g_up.dl_received += (uint32_t)len;
+    uint32_t kb = g_up.dl_received / 1024u;
+    if (kb >= g_up.dl_last_kb + 64u || g_up.dl_last_kb == 0) {
+        g_up.dl_last_kb = kb;
+        const char *ver = (g_up.target_idx >= 0 && g_up.target_idx < g_up.nbuilds)
+                              ? g_up.builds[g_up.target_idx].version
+                              : "";
+        char msg[128];
+        if (g_up.dl_total > 0)
+            snprintf(msg, sizeof msg, "Downloading %s (%lu / %lu KB)...", ver, (unsigned long)kb,
+                     (unsigned long)(g_up.dl_total / 1024u));
+        else
+            snprintf(msg, sizeof msg, "Downloading %s (%lu KB)...", ver, (unsigned long)kb);
+        set_status_text(msg);
+    }
+}
+
+static void dl_cb_done(void *ctx, AuHttpTransfer *t, AuNetError err)
+{
+    (void)ctx;
+    if (t != g_up.xfer)
+        return;
+    g_up.xfer = NULL;
+    if (g_up.pending_fail)
+        return;
+    if (err != AU_NET_OK) {
+        snprintf(g_up.err_msg, sizeof g_up.err_msg, "Download interrupted: %s", au_net_error_name(err));
+        g_up.pending_fail = true;
+        return;
+    }
+    if (g_up.mb_phase < 4 || g_up.mb_df_written != g_up.mb_dlen || g_up.mb_rf_written != g_up.mb_rlen) {
+        snprintf(g_up.err_msg, sizeof g_up.err_msg, "Downloaded binary was truncated.");
+        g_up.pending_fail = true;
+        return;
+    }
+    g_up.pending_apply = true;
+}
+
+static void start_install_build(int idx)
+{
+    if (idx < 0 || idx >= g_up.nbuilds)
+        return;
+    if (g_up.state != UP_IDLE)
+        return;
+    AuNet *net = g_app ? au_app_net(g_app) : NULL;
+    if (!net) {
+        show_err_alert("Network stack is not available.");
+        return;
+    }
+
+    g_up.state = UP_DOWNLOADING;
+    g_up.target_idx = idx;
+    g_up.dl_received = 0;
+    g_up.dl_total = g_up.builds[idx].size;
+    g_up.dl_last_kb = 0;
+    g_up.mb_phase = 0;
+    g_up.mb_hdr_len = 0;
+    g_up.mb_dlen = g_up.mb_dpad = g_up.mb_rlen = g_up.mb_pos = 0;
+    g_up.mb_df_written = g_up.mb_rf_written = 0;
+    g_up.pending_apply = false;
+    g_up.pending_fail = false;
+    g_up.err_msg[0] = 0;
+    g_up.new_spec.name[0] = 0;
+
+    char msg[128];
+    snprintf(msg, sizeof msg, "Downloading Milla %s...", g_up.builds[idx].version);
+    set_status_text(msg);
+
+    AuHttpRequest rq;
+    au_http_request_init(&rq, g_up.builds[idx].url);
+    rq.dest = AU_DEST_EMPTY;
+    rq.mode = AU_MODE_NO_CORS;
+    rq.no_cache = true;
+    rq.allow_http_fallback = true;
+    rq.total_timeout_ms = 5u * 60u * 1000u;
+
+    AuHttpCallbacks cb;
+    memset(&cb, 0, sizeof cb);
+    cb.response = dl_cb_response;
+    cb.data = dl_cb_data;
+    cb.done = dl_cb_done;
+
+    g_up.xfer = au_http_start(net, &rq, &cb);
+    au_http_request_free(&rq);
+    if (!g_up.xfer) {
+        g_up.state = UP_IDLE;
+        show_err_alert("Could not start download of the new Milla binary.");
+    }
+}
+
+/* Preserve the user's custom Get Info -> Memory ('SIZE' -1) partition if larger. */
+static void preserve_memory_size_resource(const FSSpec *new_spec)
+{
+    uint32_t cur_pref = 0, cur_min = 0;
+    short saved = CurResFile();
+    Handle cur_h = Get1Resource('SIZE', -1);
+    if (cur_h && GetHandleSize(cur_h) >= 10) {
+        const uint8_t *p = (const uint8_t *)*cur_h;
+        cur_pref = rd32_be(p + 2);
+        cur_min = rd32_be(p + 6);
+    }
+    if (cur_pref == 0 && cur_min == 0)
+        return;
+
+    short rref = FSpOpenResFile(new_spec, fsRdWrPerm);
+    if (rref != -1) {
+        UseResFile(rref);
+        Handle nh = Get1Resource('SIZE', -1);
+        if (nh && GetHandleSize(nh) >= 10) {
+            uint8_t *np = (uint8_t *)*nh;
+            uint32_t npref = rd32_be(np + 2);
+            uint32_t nmin = rd32_be(np + 6);
+            bool dirty = false;
+            if (cur_pref > npref) {
+                np[2] = (uint8_t)(cur_pref >> 24);
+                np[3] = (uint8_t)(cur_pref >> 16);
+                np[4] = (uint8_t)(cur_pref >> 8);
+                np[5] = (uint8_t)cur_pref;
+                dirty = true;
+            }
+            if (cur_min > nmin) {
+                np[6] = (uint8_t)(cur_min >> 24);
+                np[7] = (uint8_t)(cur_min >> 16);
+                np[8] = (uint8_t)(cur_min >> 8);
+                np[9] = (uint8_t)cur_min;
+                dirty = true;
+            }
+            if (dirty) {
+                ChangedResource(nh);
+                WriteResource(nh);
+                UpdateResFile(rref);
+            }
+        }
+        CloseResFile(rref);
+        UseResFile(saved);
+    }
+}
+
+static void apply_staged_binary_and_restart(void)
+{
+    set_status_text("Installing new binary...");
+    close_staging_files(false);
+
+    /* Set Finder type/creator/flags (clear hasBeenInited so icon refreshes). */
+    FInfo fi;
+    if (FSpGetFInfo(&g_up.new_spec, &fi) == noErr) {
+        fi.fdType = 'APPL';
+        fi.fdCreator = 'AURA';
+        fi.fdFlags = (uint16_t)(g_up.mb_flags & ~0x0100u);
+        FSpSetFInfo(&g_up.new_spec, &fi);
+    }
+
+    preserve_memory_size_resource(&g_up.new_spec);
+    FlushVol(NULL, g_up.new_spec.vRefNum);
+
+    /* Remove any stale Milla.old first. */
+    FSSpec old_spec;
+    if (FSMakeFSSpec(g_up.app_spec.vRefNum, g_up.app_spec.parID, (ConstStr255Param) "\pMilla.old", &old_spec) == noErr)
+        FSpDelete(&old_spec);
+
+    /* Rename running binary -> Milla.old, then Milla.new -> original name. */
+    OSErr err = FSpRename(&g_up.app_spec, (ConstStr255Param) "\pMilla.old");
+    if (err != noErr) {
+        FSpDelete(&g_up.new_spec);
+        g_up.new_spec.name[0] = 0;
+        g_up.state = UP_IDLE;
+        char msg[128];
+        snprintf(msg, sizeof msg, "Could not replace running Milla binary (error %d).", (int)err);
+        set_status_text(msg);
+        show_err_alert(msg);
+        return;
+    }
+
+    err = FSpRename(&g_up.new_spec, g_up.app_spec.name);
+    if (err != noErr) {
+        /* Roll back so the original binary stays intact. */
+        FSSpec renamed_old;
+        if (FSMakeFSSpec(g_up.app_spec.vRefNum, g_up.app_spec.parID, (ConstStr255Param) "\pMilla.old", &renamed_old) ==
+            noErr)
+            FSpRename(&renamed_old, g_up.app_spec.name);
+        FSpDelete(&g_up.new_spec);
+        g_up.new_spec.name[0] = 0;
+        g_up.state = UP_IDLE;
+        char msg[128];
+        snprintf(msg, sizeof msg, "Could not move new Milla into place (error %d).", (int)err);
+        set_status_text(msg);
+        show_err_alert(msg);
+        return;
+    }
+
+    FlushVol(NULL, g_up.app_spec.vRefNum);
+    g_up.new_spec.name[0] = 0;
+    g_up.state = UP_IDLE;
+    g_up.relaunch_spec = g_up.app_spec;
+    g_up.relaunch_pending = true;
+    g_quitting = true; /* main.c exits cleanly and calls mac_updater_finish_relaunch() */
+}
+
+/* ---- Public lifecycle ---- */
+
+void mac_updater_startup(void)
+{
+    memset(&g_up, 0, sizeof g_up);
+    au_buf_init(&g_up.manifest_buf);
+    snprintf(g_up.status, sizeof g_up.status, "Current version: %s", AU_VERSION);
+    g_up.status_gen = 1;
+
+    /* Clean up Milla.old left by a previous update/downgrade. */
+    FSSpec app;
+    if (get_running_app_spec(&app)) {
+        FSSpec old_spec;
+        if (FSMakeFSSpec(app.vRefNum, app.parID, (ConstStr255Param) "\pMilla.old", &old_spec) == noErr) {
+            if (FSpDelete(&old_spec) != noErr) {
+                /* Old process may still be finishing its exit; retry shortly. */
+                g_up.cleanup_old_pending = true;
+                g_up.cleanup_after_tick = TickCount() + 120u;
+            }
+        }
+    }
+
+    if (g_browser && g_browser->prefs.check_updates)
+        start_manifest_check(true);
+}
+
+bool mac_updater_busy(void)
+{
+    return g_up.state != UP_IDLE;
+}
+
+void mac_updater_idle(void)
+{
+    if (g_up.cleanup_old_pending && TickCount() >= g_up.cleanup_after_tick) {
+        g_up.cleanup_old_pending = false;
+        FSSpec app, old_spec;
+        if (get_running_app_spec(&app) &&
+            FSMakeFSSpec(app.vRefNum, app.parID, (ConstStr255Param) "\pMilla.old", &old_spec) == noErr)
+            FSpDelete(&old_spec);
+    }
+
+    if (g_up.pending_fail) {
+        char msg[160];
+        snprintf(msg, sizeof msg, "%s", g_up.err_msg[0] ? g_up.err_msg : "Update failed.");
+        bool was_dl = (g_up.state == UP_DOWNLOADING);
+        cancel_active_transfer();
+        set_status_text(msg);
+        if (was_dl || !g_up.startup_prompt)
+            show_err_alert(msg);
+        return;
+    }
+
+    if (g_up.pending_prompt) {
+        g_up.pending_prompt = false;
+        g_up.startup_prompt = false;
+        if (g_up.nbuilds > 0 && compare_ver(g_up.builds[0].version, AU_VERSION) > 0) {
+            char line[220];
+            unsigned long kb = g_up.builds[0].size ? (unsigned long)(g_up.builds[0].size / 1024u) : 4400ul;
+            snprintf(line, sizeof line,
+                     "Milla %s is available (you have %s). Download the app binary (%lu KB) and restart Milla?",
+                     g_up.builds[0].version, AU_VERSION, kb);
+            Str255 p;
+            mac_pstr(line, p);
+            ParamText(p, (ConstStringPtr) "\p", (ConstStringPtr) "\p", (ConstStringPtr) "\p");
+            InitCursor();
+            if (CautionAlert(138, NULL) == 1)
+                start_install_build(0);
+        }
+        return;
+    }
+
+    if (g_up.pending_apply) {
+        g_up.pending_apply = false;
+        apply_staged_binary_and_restart();
+        return;
+    }
+}
+
+void mac_updater_finish_relaunch(void)
+{
+    if (!g_up.relaunch_pending)
+        return;
+    g_up.relaunch_pending = false;
+    LaunchParamBlockRec lp;
+    memset(&lp, 0, sizeof lp);
+    lp.launchBlockID = extendedBlock;
+    lp.launchEPBLength = extendedBlockLen;
+    lp.launchControlFlags = launchContinue | launchNoFileFlags;
+    lp.launchAppSpec = &g_up.relaunch_spec;
+    (void)LaunchApplication(&lp);
+}
+
+/* ---- Preferences -> General embedded controls ---- */
+
+static ControlHandle make_ctl(WindowPtr win, ControlHandle pane, short proc, short x, short y, short w, short h,
+                              const char *title, short val, short min, short max)
+{
+    Rect r;
+    SetRect(&r, x, y, (short)(x + w), (short)(y + h));
+    Str255 t;
+    mac_pstr(title ? title : "", t);
+    ControlHandle c = NewControl(win, &r, t, true, val, min, max, proc, 0);
+    if (!c)
+        mac_out_of_memory(256);
+    EmbedControl(c, pane);
+    return c;
+}
+
+static void set_ctl_static(ControlHandle c, const char *utf8)
+{
+    if (!c)
+        return;
+    size_t n;
+    char *r = mac_utf8_to_roman(utf8 ? utf8 : "", &n);
+    SetControlData(c, 0, kAuControlStaticTextTextTag, (Size)n, r);
+    au_free(r);
+}
+
+static void rebuild_builds_popup(void)
+{
+    if (!g_up.pop_builds)
+        return;
+    MenuHandle m = GetMenuHandle(UPDATER_POPUP_MENU);
+    if (!m)
+        return;
+    short cnt = CountMItems(m);
+    for (short i = cnt; i >= 1; i--)
+        DeleteMenuItem(m, i);
+
+    int sel = 1;
+    if (g_up.nbuilds == 0) {
+        mac_append_item(m, g_up.state == UP_CHECKING ? "Checking..." : "(click Check Now)");
+    } else {
+        for (int i = 0; i < g_up.nbuilds; i++) {
+            char label[96];
+            int cmp = compare_ver(g_up.builds[i].version, AU_VERSION);
+            if (cmp == 0) {
+                snprintf(label, sizeof label, "%s (current)", g_up.builds[i].version);
+                sel = i + 1;
+            } else if (cmp > 0) {
+                snprintf(label, sizeof label, "%s (update)", g_up.builds[i].version);
+                if (i == 0)
+                    sel = 1;
+            } else {
+                snprintf(label, sizeof label, "%s (%s)", g_up.builds[i].version,
+                         g_up.builds[i].date[0] ? g_up.builds[i].date : "older");
+            }
+            mac_append_item(m, label);
+        }
+    }
+    SetControlMaximum(g_up.pop_builds, CountMItems(m));
+    SetControlValue(g_up.pop_builds, (short)sel);
+    g_up.shown_nbuilds = g_up.nbuilds;
+}
+
+static void refresh_prefs_controls(bool redraw)
+{
+    if (!g_up.prefs_win)
+        return;
+    bool busy = (g_up.state != UP_IDLE);
+    if (g_up.shown_nbuilds != g_up.nbuilds) {
+        rebuild_builds_popup();
+        if (redraw && g_up.pop_builds)
+            Draw1Control(g_up.pop_builds);
+    }
+    if (g_up.shown_gen != g_up.status_gen) {
+        g_up.shown_gen = g_up.status_gen;
+        set_ctl_static(g_up.lbl_status, g_up.status);
+        if (redraw && g_up.lbl_status)
+            Draw1Control(g_up.lbl_status);
+    }
+    if (g_up.shown_busy != busy || redraw) {
+        g_up.shown_busy = busy;
+        if (g_up.btn_check) {
+            Str255 t;
+            mac_pstr(g_up.state == UP_DOWNLOADING ? "Cancel" : "Check Now", t);
+            SetControlTitle(g_up.btn_check, t);
+            HiliteControl(g_up.btn_check, (g_up.state == UP_CHECKING) ? 255 : 0);
+            if (redraw)
+                Draw1Control(g_up.btn_check);
+        }
+        if (g_up.btn_install) {
+            bool can_inst = (!busy && g_up.nbuilds > 0);
+            HiliteControl(g_up.btn_install, can_inst ? 0 : 255);
+            if (redraw)
+                Draw1Control(g_up.btn_install);
+        }
+    }
+}
+
+void prefs_updater_build(WindowPtr win, ControlHandle pane, short y_row)
+{
+    g_up.prefs_win = win;
+    g_up.prefs_pane = pane;
+
+    /* Row 1: [Check Now] + status text */
+    g_up.btn_check = make_ctl(win, pane, kAuControlPushButtonProc, 170, y_row, 108, 20, "Check Now", 0, 0, 0);
+    g_up.lbl_status = make_ctl(win, pane, kAuControlStaticTextProc, 286, (short)(y_row + 3), 295, 16, NULL, 0, 0, 0);
+    AuControlFontStyleRec st;
+    memset(&st, 0, sizeof st);
+    st.flags = kAuControlUseFontMask;
+    st.font = kAuControlFontSmallSystemFont;
+    SetControlFontStyle(g_up.lbl_status, &st);
+
+    /* Row 2: Switch build: [popup] [Install] */
+    short y2 = (short)(y_row + 28);
+    g_up.lbl_switch = make_ctl(win, pane, kAuControlStaticTextProc, 30, (short)(y2 + 2), 130, 16, NULL, 0, 0, 0);
+    set_ctl_static(g_up.lbl_switch, "Switch build:");
+
+    MenuHandle m = GetMenuHandle(UPDATER_POPUP_MENU);
+    if (m) {
+        DeleteMenu(UPDATER_POPUP_MENU);
+        DisposeMenu(m);
+    }
+    m = NewMenu(UPDATER_POPUP_MENU, (ConstStr255Param) "\p");
+    if (!m)
+        mac_out_of_memory(256);
+    mac_append_item(m, "(loading...)");
+    InsertMenu(m, -1);
+    g_up.pop_builds =
+        make_ctl(win, pane, kAuControlPopupButtonProc, 170, y2, 210, 20, NULL, 0, UPDATER_POPUP_MENU, 0);
+    g_up.btn_install = make_ctl(win, pane, kAuControlPushButtonProc, 390, y2, 100, 20, "Install...", 0, 0, 0);
+
+    g_up.shown_gen = 0;
+    g_up.shown_nbuilds = -1;
+    g_up.shown_busy = false;
+    rebuild_builds_popup();
+    refresh_prefs_controls(false);
+
+    /* Automatically fetch build list once when opening Preferences if not loaded yet. */
+    if (!g_up.loaded_once && g_up.state == UP_IDLE)
+        start_manifest_check(false);
+}
+
+bool prefs_updater_click(ControlHandle c)
+{
+    if (!c)
+        return false;
+    if (c == g_up.btn_check) {
+        if (g_up.state == UP_DOWNLOADING) {
+            cancel_active_transfer();
+            set_status_text("Download cancelled.");
+        } else {
+            start_manifest_check(false);
+        }
+        refresh_prefs_controls(true);
+        return true;
+    }
+    if (c == g_up.pop_builds)
+        return true;
+    if (c == g_up.btn_install) {
+        if (g_up.state != UP_IDLE || g_up.nbuilds == 0 || !g_up.pop_builds)
+            return true;
+        int idx = GetControlValue(g_up.pop_builds) - 1;
+        if (idx < 0 || idx >= g_up.nbuilds)
+            return true;
+        const UpBuild *b = &g_up.builds[idx];
+        int cmp = compare_ver(b->version, AU_VERSION);
+        const char *verb = (cmp > 0) ? "Update to" : ((cmp < 0) ? "Downgrade to" : "Reinstall");
+        char line[220];
+        unsigned long kb = b->size ? (unsigned long)(b->size / 1024u) : 4400ul;
+        snprintf(line, sizeof line, "%s Milla %s (%lu KB app binary) and restart Milla now?", verb, b->version, kb);
+        Str255 p;
+        mac_pstr(line, p);
+        ParamText(p, (ConstStringPtr) "\p", (ConstStringPtr) "\p", (ConstStringPtr) "\p");
+        InitCursor();
+        if (CautionAlert(138, NULL) == 1) {
+            start_install_build(idx);
+            refresh_prefs_controls(true);
+        }
+        return true;
+    }
+    return false;
+}
+
+void prefs_updater_idle(WindowPtr win)
+{
+    if (!g_up.prefs_win || g_up.prefs_win != win)
+        return;
+    bool busy = (g_up.state != UP_IDLE);
+    if (g_up.shown_gen != g_up.status_gen || g_up.shown_nbuilds != g_up.nbuilds || g_up.shown_busy != busy) {
+        GrafPtr saved;
+        GetPort(&saved);
+        SetPort((GrafPtr)win);
+        refresh_prefs_controls(true);
+        SetPort(saved);
+    }
+}
+
+void prefs_updater_close(void)
+{
+    MenuHandle m = GetMenuHandle(UPDATER_POPUP_MENU);
+    if (m) {
+        DeleteMenu(UPDATER_POPUP_MENU);
+        DisposeMenu(m);
+    }
+    g_up.prefs_win = NULL;
+    g_up.prefs_pane = NULL;
+    g_up.btn_check = NULL;
+    g_up.lbl_status = NULL;
+    g_up.lbl_switch = NULL;
+    g_up.pop_builds = NULL;
+    g_up.btn_install = NULL;
+}

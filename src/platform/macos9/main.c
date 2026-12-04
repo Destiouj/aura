@@ -8,6 +8,7 @@
  * looked up. */
 #include "mac.h"
 #include "qt_mac.h"
+#include "updater_mac.h"
 
 #include "core/region.h"
 
@@ -1237,6 +1238,7 @@ static void idle_all(void)
     if (au_browser_kept_documents(g_browser, NULL) && (FreeMem() < LOW_HEAP || MaxBlock() < LOW_BLOCK))
         au_browser_evict_document(g_browser);
     mac_net_idle();
+    mac_updater_idle();
     au_downloads_idle(&g_browser->downloads, au_platform_time_ms());
     for (WindowPtr w = FrontWindow(); w;) {
         WindowPtr next = mac_next_window(w);
@@ -1314,6 +1316,7 @@ int main(void)
     g_app = au_app_new(g_browser, &port);
     bool unclean = storage_init() && au_app_load(g_app);
     mac_net_init();
+    mac_updater_startup();
     InitCursor();
 
     /* The last tabs come back when the preference says so, or, after a
@@ -1341,7 +1344,8 @@ int main(void)
     int held = 0; /* idle passes skipped for queued keys */
     while (!g_quitting) {
         long sleep = 20;
-        if (au_browser_busy(g_browser) || au_downloads_busy(&g_browser->downloads) || mac_net_busy())
+        if (au_browser_busy(g_browser) || au_downloads_busy(&g_browser->downloads) || mac_net_busy() ||
+            mac_updater_busy())
             sleep = 2;
         else if (any_field_focused())
             sleep = 10; /* caret blink */
@@ -1389,5 +1393,6 @@ int main(void)
     au_app_free(g_app);
     g_app = NULL;
     UnregisterAppearanceClient();
+    mac_updater_finish_relaunch();
     return 0;
 }

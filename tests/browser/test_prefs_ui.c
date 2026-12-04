@@ -58,7 +58,7 @@ static const char *note_of(const AuPrefsEdit *e, AuPrefId id, AuBuf *b)
 
 /* Every preference the Mac window showed before the descriptions. */
 static const char *const shown_keys[] = {
-    "home_page", "startup", "tabs.position", "appearance.color_scheme", "search.template", "links.external_new_window", "fonts.serif",
+    "home_page", "startup", "tabs.position", "appearance.color_scheme", "search.template", "links.external_new_window", "updates.check_on_startup", "fonts.serif",
     "fonts.sans_serif", "fonts.monospace", "fonts.size", "fonts.size_monospace", "fonts.minimum_size",
     "content.javascript", "content.images", "content.block_popups", "content.script_memory_kb",
     "content.worker_memory_kb", "privacy.do_not_track", "privacy.global_privacy_control", "privacy.https_first",

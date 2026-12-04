@@ -184,6 +184,26 @@ resource 'DITL' (137) {
 	}
 };
 
+/* 138: Milla in-app updater / build switch confirmation; ^0 is the prompt. */
+resource 'ALRT' (138) {
+	{0, 0, 134, 420}, 138,
+	{
+		OK, visible, sound1;
+		OK, visible, sound1;
+		OK, visible, sound1;
+		OK, visible, sound1
+	},
+	alertPositionMainScreen
+};
+
+resource 'DITL' (138) {
+	{
+		{100, 276, 120, 406}, Button { enabled, "Install & Restart" };
+		{100, 180, 120, 264}, Button { enabled, "Later" };
+		{12, 70, 92, 406}, StaticText { disabled, "^0" }
+	}
+};
+
 /* 135: a cookie's or site's details in the Cookies window, ^0 to ^3. */
 resource 'ALRT' (135) {
 	{0, 0, 250, 460}, 135,

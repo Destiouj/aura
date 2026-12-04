@@ -107,9 +107,11 @@ jobs:
         run: |
           version=$(tools/version.sh)
           short=$(git rev-parse --short=7 HEAD)
+          cp build/ppc/src/platform/macos9/Milla.bin "build/ppc/dist/Milla-$version.app.bin"
           echo "version=$version" >>"$GITHUB_OUTPUT"
           echo "hqx=Milla-$version-$short-hqx" >>"$GITHUB_OUTPUT"
           echo "sea=Milla-$version-$short-sea-bin" >>"$GITHUB_OUTPUT"
+          echo "app=Milla-$version-$short-app-bin" >>"$GITHUB_OUTPUT"
       - name: Upload the BinHex archive
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -121,6 +123,12 @@ jobs:
         with:
           name: ${{ steps.names.outputs.sea }}
           path: build/ppc/dist/Milla-${{ steps.names.outputs.version }}.sea.bin
+          if-no-files-found: error
+      - name: Upload standalone app binary (for in-app updater)
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ steps.names.outputs.app }}
+          path: build/ppc/dist/Milla-${{ steps.names.outputs.version }}.app.bin
           if-no-files-found: error
       - name: Upload Opus Decoder component
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
