@@ -154,7 +154,7 @@ static struct {
     FSSpec                logSpec;
 } g_mac;
 
-static void *find_sym(CFragConnectionID conn, const char *name)
+static void *find_sym(ConnectionID conn, const char *name)
 {
     if (!conn)
         return NULL;
@@ -165,7 +165,7 @@ static void *find_sym(CFragConnectionID conn, const char *name)
     pname[0] = (unsigned char)n;
     memcpy(pname + 1, name, n);
     Ptr addr = NULL;
-    CFragSymbolClass symClass = 0;
+    SymClass symClass = 0;
     if (FindSymbol(conn, pname, &addr, &symClass) == noErr)
         return (void *)addr;
     return NULL;
@@ -210,20 +210,20 @@ static void resolve_mac_symbols(void)
 {
     if (g_mac.ready)
         return;
-    CFragConnectionID ifConn = NULL;
-    CFragConnectionID sndConn = NULL;
+    ConnectionID ifConn = NULL;
+    ConnectionID sndConn = NULL;
     Ptr mainAddr = NULL;
     Str255 errName;
 
-    if (GetSharedLibrary((ConstStr255Param)"\pInterfaceLib", kPowerPCCFragArch,
-                         kFindCFrag, &ifConn, &mainAddr, errName) == noErr) {
+    if (GetSharedLibrary((ConstStr63Param)"\pInterfaceLib", kPowerPCArch,
+                         kReferenceCFrag, &ifConn, &mainAddr, errName) == noErr) {
         g_mac.setStorage      = (SetCompStorageFn)find_sym(ifConn, "SetComponentInstanceStorage");
         g_mac.callWithStorage = (CallCompWithStorageFn)find_sym(ifConn, "CallComponentFunctionWithStorage");
         g_mac.delegateCall    = (DelegateCompCallFn)find_sym(ifConn, "DelegateComponentCall");
     }
 
-    if (GetSharedLibrary((ConstStr255Param)"\pSoundLib", kPowerPCCFragArch,
-                         kFindCFrag, &sndConn, &mainAddr, errName) == noErr) {
+    if (GetSharedLibrary((ConstStr63Param)"\pSoundLib", kPowerPCArch,
+                         kReferenceCFrag, &sndConn, &mainAddr, errName) == noErr) {
         g_mac.getSourceData = (SoundGetSourceDataFn)find_sym(sndConn, "SoundComponentGetSourceData");
     }
     if (!g_mac.getSourceData && ifConn) {

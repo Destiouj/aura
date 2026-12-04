@@ -15,25 +15,25 @@
 
 extern void *opus_sdec_alloc_scratch(size_t size);
 
-static OPUS_INLINE void *opus_alloc(size_t size)
+static inline void *opus_alloc(size_t size)
 {
     (void)size;
     return NULL;
 }
 
-static OPUS_INLINE void *opus_realloc(void *ptr, size_t size)
+static inline void *opus_realloc(void *ptr, size_t size)
 {
     (void)ptr;
     (void)size;
     return NULL;
 }
 
-static OPUS_INLINE void opus_free(void *ptr)
+static inline void opus_free(void *ptr)
 {
     (void)ptr;
 }
 
-static OPUS_INLINE void *opus_alloc_scratch(size_t size)
+static inline void *opus_alloc_scratch(size_t size)
 {
     return opus_sdec_alloc_scratch(size);
 }
