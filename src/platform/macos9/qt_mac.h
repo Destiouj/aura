@@ -49,4 +49,11 @@ void mac_qt_activate(MacQtPlayer *q, bool on);
 /* Passes mouse/key events to MCIsPlayerEvent. Returns true if consumed. */
 bool mac_qt_event(MacQtPlayer *q, const EventRecord *ev);
 
+/* True when the active stream has a parsed movie index ready to save as a
+ * self-contained QuickTime 6 .mov file. */
+bool mac_qt_can_save(const MacQtPlayer *q);
+/* Prompts via StandardPutFile and saves the active stream as a self-contained
+ * QuickTime 6 .mov ('MooV'/'TVOD') readable offline by QuickTime Player 6. */
+void mac_qt_save_mov(MacQtPlayer *q, const char *suggested_name);
+
 #endif

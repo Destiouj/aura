@@ -1684,10 +1684,13 @@ typedef struct Frame {
 
 #define AU_MP4_MAX_TRAKS 16
 
-/* Iterative two-pass rewriter (out == NULL measures; out != NULL writes). */
+/* Iterative two-pass rewriter (out == NULL measures; out != NULL writes).
+ * When url != NULL: builds a reference movie ('dref' -> remote http:// URL).
+ * When url == NULL: builds a self-contained QuickTime 6 'moov' ('dref' ->
+ * url flags=1) with all 'stco'/'co64' chunk offsets shifted by +chunk_off_delta. */
 static bool rebuild_moov(const uint8_t *in, size_t start, size_t end, uint8_t *out, size_t *at, const char *url,
-                         size_t url_len, AuMp4RefInfo *info, uint32_t heaac_sr[AU_MP4_MAX_TRAKS],
-                         bool heaac_halved[AU_MP4_MAX_TRAKS])
+                         size_t url_len, uint64_t chunk_off_delta, AuMp4RefInfo *info,
+                         uint32_t heaac_sr[AU_MP4_MAX_TRAKS], bool heaac_halved[AU_MP4_MAX_TRAKS])
 {
     Frame stack[AU_MP4_MAX_NEST_DEPTH];
     int sp = 0;
@@ -1743,16 +1746,58 @@ static bool rebuild_moov(const uint8_t *in, size_t start, size_t end, uint8_t *o
         }
 
         if (is_type(t, "dref")) {
-            /* version/flags 0, count 1, 'url ' flags 0 + C-string URL */
-            put32(out, at, 0);
-            put32(out, at, 1);
-            put32(out, at, (uint32_t)(12u + url_len + 1u));
-            put_type(out, at, "url ");
-            put32(out, at, 0);
-            put_bytes(out, at, url, url_len);
-            put_bytes(out, at, "", 1);
+            if (url) {
+                /* Reference movie: version/flags 0, count 1, 'url ' flags 0 + C-string URL */
+                put32(out, at, 0);
+                put32(out, at, 1);
+                put32(out, at, (uint32_t)(12u + url_len + 1u));
+                put_type(out, at, "url ");
+                put32(out, at, 0);
+                put_bytes(out, at, url, url_len);
+                put_bytes(out, at, "", 1);
+            } else {
+                /* Self-contained QuickTime movie: version/flags 0, count 1, 'url ' flags 1 */
+                put32(out, at, 0);
+                put32(out, at, 1);
+                put32(out, at, 12u);
+                put_type(out, at, "url ");
+                put32(out, at, 1u);
+            }
             if (!out && info)
                 info->dref_count++;
+        } else if (!url && chunk_off_delta > 0 && is_type(t, "stco") && n - h >= 8) {
+            size_t body_len = n - h;
+            size_t body_out = *at;
+            put_bytes(out, at, in + body_start, body_len);
+            if (out) {
+                uint32_t cnt = rd32(out + body_out + 4);
+                size_t max_entries = (body_len - 8u) / 4u;
+                if ((size_t)cnt > max_entries)
+                    cnt = (uint32_t)max_entries;
+                for (uint32_t i = 0; i < cnt; i++) {
+                    size_t eoff = body_out + 8u + (size_t)i * 4u;
+                    uint64_t v = (uint64_t)rd32(out + eoff) + chunk_off_delta;
+                    if (v > 0xFFFFFFFFu)
+                        return false;
+                    wr32(out + eoff, (uint32_t)v);
+                }
+            }
+        } else if (!url && chunk_off_delta > 0 && is_type(t, "co64") && n - h >= 8) {
+            size_t body_len = n - h;
+            size_t body_out = *at;
+            put_bytes(out, at, in + body_start, body_len);
+            if (out) {
+                uint32_t cnt = rd32(out + body_out + 4);
+                size_t max_entries = (body_len - 8u) / 8u;
+                if ((size_t)cnt > max_entries)
+                    cnt = (uint32_t)max_entries;
+                for (uint32_t i = 0; i < cnt; i++) {
+                    size_t eoff = body_out + 8u + (size_t)i * 8u;
+                    uint64_t v = rd64(out + eoff) + chunk_off_delta;
+                    wr32(out + eoff, (uint32_t)(v >> 32));
+                    wr32(out + eoff + 4u, (uint32_t)(v & 0xFFFFFFFFu));
+                }
+            }
         } else if (is_type(t, "stsd") && n - h >= 8) {
             size_t e = body_start + 8;
             put_bytes(out, at, in + body_start, 8);
@@ -1857,14 +1902,19 @@ static bool rebuild_moov(const uint8_t *in, size_t start, size_t end, uint8_t *o
     return true;
 }
 
-uint8_t *au_mp4_build_ref_mov(const uint8_t *moov, size_t moov_len, const char *stream_url, size_t *out_len,
-                              AuMp4RefInfo *info)
+static uint8_t *build_mov_common(const uint8_t *moov, size_t moov_len, const char *stream_url,
+                                 uint64_t chunk_off_delta, size_t *out_len, AuMp4RefInfo *info)
 {
-    if (!moov || moov_len < 8 || !stream_url || !stream_url[0] || !out_len)
+    if (!moov || moov_len < 8 || !out_len)
         return NULL;
-    size_t url_len = strlen(stream_url);
-    if (url_len > 8192)
-        return NULL;
+    size_t url_len = 0;
+    if (stream_url) {
+        if (!stream_url[0])
+            return NULL;
+        url_len = strlen(stream_url);
+        if (url_len > 8192)
+            return NULL;
+    }
 
     size_t h = 0, n = 0;
     if (!box_at(moov, 0, moov_len, &h, &n) || !is_type(moov + 4, "moov"))
@@ -1878,7 +1928,8 @@ uint8_t *au_mp4_build_ref_mov(const uint8_t *moov, size_t moov_len, const char *
     memset(heaac_halved, 0, sizeof heaac_halved);
 
     size_t len = 8;
-    if (!rebuild_moov(moov, h, n, NULL, &len, stream_url, url_len, &local_info, heaac_sr, heaac_halved))
+    if (!rebuild_moov(moov, h, n, NULL, &len, stream_url, url_len, chunk_off_delta, &local_info, heaac_sr,
+                      heaac_halved))
         return NULL;
     if (len < 8 || len > (size_t)AU_MP4_MAX_MOOV + 1024u * 1024u)
         return NULL;
@@ -1888,7 +1939,8 @@ uint8_t *au_mp4_build_ref_mov(const uint8_t *moov, size_t moov_len, const char *
         return NULL;
 
     size_t at = 8;
-    if (!rebuild_moov(moov, h, n, out, &at, stream_url, url_len, NULL, heaac_sr, heaac_halved) || at != len) {
+    if (!rebuild_moov(moov, h, n, out, &at, stream_url, url_len, chunk_off_delta, NULL, heaac_sr, heaac_halved) ||
+        at != len) {
         au_free(out);
         return NULL;
     }
@@ -1899,6 +1951,30 @@ uint8_t *au_mp4_build_ref_mov(const uint8_t *moov, size_t moov_len, const char *
     if (info)
         *info = local_info;
     return out;
+}
+
+uint8_t *au_mp4_build_ref_mov(const uint8_t *moov, size_t moov_len, const char *stream_url, size_t *out_len,
+                              AuMp4RefInfo *info)
+{
+    if (!stream_url || !stream_url[0])
+        return NULL;
+    return build_mov_common(moov, moov_len, stream_url, 0, out_len, info);
+}
+
+void au_mp4_write_self_mov_hdr(uint8_t hdr[AU_MP4_SELF_MOV_HDR_LEN], uint32_t mdat_payload_len)
+{
+    static const uint8_t kFtyp[20] = {
+        0x00, 0x00, 0x00, 0x14, 'f', 't', 'y', 'p', 'q', 't', ' ', ' ', 0x20, 0x05, 0x03, 0x00, 'q', 't', ' ', ' '
+    };
+    memcpy(hdr, kFtyp, 20);
+    wr32(hdr + 20, 8u + mdat_payload_len);
+    memcpy(hdr + 24, "mdat", 4);
+}
+
+uint8_t *au_mp4_build_self_mov(const uint8_t *moov, size_t moov_len, uint64_t mdat_data_off, size_t *out_len,
+                               AuMp4RefInfo *info)
+{
+    return build_mov_common(moov, moov_len, NULL, mdat_data_off, out_len, info);
 }
 
 static bool has_ci_suffix(const char *s, const char *sfx)

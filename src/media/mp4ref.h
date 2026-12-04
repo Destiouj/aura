@@ -117,6 +117,21 @@ AuMp4ScanStatus au_mp4_scan_eof(AuMp4MoovScan *s);
 uint8_t *au_mp4_build_ref_mov(const uint8_t *moov, size_t moov_len, const char *stream_url, size_t *out_len,
                               AuMp4RefInfo *info);
 
+/* Header size prepended before raw media bytes in a self-contained QuickTime 6
+ * .mov: 20-byte 'ftyp'('qt  ') + 8-byte 'mdat' header = 28 bytes. */
+#define AU_MP4_SELF_MOV_HDR_LEN 28u
+
+/* Writes the 28-byte 'ftyp'('qt  ') + 'mdat' header for a self-contained .mov
+ * whose 'mdat' payload holds mdat_payload_len bytes of raw media data. */
+void au_mp4_write_self_mov_hdr(uint8_t hdr[AU_MP4_SELF_MOV_HDR_LEN], uint32_t mdat_payload_len);
+
+/* Rewrites a raw 'moov' box into a self-contained QuickTime 6 'moov' box
+ * (dref url flags=1, stco/co64 chunk offsets shifted by +mdat_data_off,
+ * QuickTime v1 mp4a/Opus audio descriptions). Appending this after the
+ * 28-byte header + raw media bytes produces an offline QuickTime 6 .mov. */
+uint8_t *au_mp4_build_self_mov(const uint8_t *moov, size_t moov_len, uint64_t mdat_data_off, size_t *out_len,
+                               AuMp4RefInfo *info);
+
 /* Returns true when mime or url looks like an MP4/MOV video Aura can stream
  * through QuickTime 6. */
 bool au_mp4_is_video_type(const char *mime, const char *url);

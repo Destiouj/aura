@@ -276,7 +276,31 @@ static uint32_t verify_samples(const MoovCheck *mc, const uint8_t *file_buf, siz
     return n_samples;
 }
 
-static void run_dash_case(const uint8_t *buf, size_t len, bool with_content_length)
+static void write_self_mov_file(const char *path, const uint8_t *media, size_t media_len, const uint8_t *raw_moov,
+                                size_t raw_moov_len)
+{
+    size_t self_len = 0;
+    AuMp4RefInfo info;
+    uint8_t *self_moov = au_mp4_build_self_mov(raw_moov, raw_moov_len, AU_MP4_SELF_MOV_HDR_LEN, &self_len, &info);
+    if (!self_moov || self_len < 8 || info.dref_count < 1) {
+        fprintf(stderr, "FAIL: au_mp4_build_self_mov failed for %s\n", path);
+        exit(1);
+    }
+    uint8_t hdr[AU_MP4_SELF_MOV_HDR_LEN];
+    au_mp4_write_self_mov_hdr(hdr, (uint32_t)media_len);
+    FILE *f = fopen(path, "wb");
+    if (!f || fwrite(hdr, 1, sizeof hdr, f) != sizeof hdr || fwrite(media, 1, media_len, f) != media_len ||
+        fwrite(self_moov, 1, self_len, f) != self_len) {
+        fprintf(stderr, "FAIL: could not write %s\n", path);
+        exit(1);
+    }
+    fclose(f);
+    au_free(self_moov);
+    printf("PASS self-contained .mov: %s (%lu bytes, dref=%d conv=%d)\n", path,
+           (unsigned long)(sizeof hdr + media_len + self_len), info.dref_count, info.audio_converted);
+}
+
+static void run_dash_case(const uint8_t *buf, size_t len, bool with_content_length, const char *self_mov_out)
 {
     AuMp4MoovScan scan;
     au_mp4_scan_init(&scan, 0);
@@ -327,6 +351,9 @@ static void run_dash_case(const uint8_t *buf, size_t len, bool with_content_leng
         exit(1);
     }
 
+    if (self_mov_out)
+        write_self_mov_file(self_mov_out, buf, len, (const uint8_t *)scan.moov.data, scan.moov.len);
+
     size_t ref_len = 0;
     AuMp4RefInfo info;
     uint8_t *ref = au_mp4_build_ref_mov((const uint8_t *)scan.moov.data, scan.moov.len,
@@ -353,7 +380,7 @@ static void run_dash_case(const uint8_t *buf, size_t len, bool with_content_leng
     au_free(ref);
 }
 
-static void run_webm_case(const uint8_t *buf, size_t len, const char *packets_out)
+static void run_webm_case(const uint8_t *buf, size_t len, const char *packets_out, const char *self_mov_out)
 {
     AuMp4MoovScan scan;
     au_mp4_scan_init(&scan, 0);
@@ -375,6 +402,9 @@ static void run_webm_case(const uint8_t *buf, size_t len, const char *packets_ou
                 scan.error);
         exit(1);
     }
+
+    if (self_mov_out)
+        write_self_mov_file(self_mov_out, buf, len, (const uint8_t *)scan.moov.data, scan.moov.len);
 
     size_t ref_len = 0;
     AuMp4RefInfo info;
@@ -404,8 +434,8 @@ static void run_webm_case(const uint8_t *buf, size_t len, const char *packets_ou
 
 int main(int argc, char **argv)
 {
-    if (argc != 4) {
-        fprintf(stderr, "usage: %s DASH.m4a AUDIO.webm OUT_PACKETS.bin\n", argv[0]);
+    if (argc != 6) {
+        fprintf(stderr, "usage: %s DASH.m4a AUDIO.webm OUT_PACKETS.bin OUT_DASH.mov OUT_WEBM.mov\n", argv[0]);
         return 2;
     }
 
@@ -418,13 +448,13 @@ int main(int argc, char **argv)
 
     size_t dash_len = 0;
     uint8_t *dash_buf = slurp(argv[1], &dash_len);
-    run_dash_case(dash_buf, dash_len, true);
-    run_dash_case(dash_buf, dash_len, false);
+    run_dash_case(dash_buf, dash_len, true, argv[4]);
+    run_dash_case(dash_buf, dash_len, false, NULL);
     free(dash_buf);
 
     size_t webm_len = 0;
     uint8_t *webm_buf = slurp(argv[2], &webm_len);
-    run_webm_case(webm_buf, webm_len, argv[3]);
+    run_webm_case(webm_buf, webm_len, argv[3], argv[5]);
     free(webm_buf);
 
     return 0;

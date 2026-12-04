@@ -853,6 +853,17 @@ static void host_video_stop(void *ctx, AuBrowserWindow *w)
         mac_qt_stop(b->qt);
 }
 
+bool browserwin_save_stream(AuBrowserWindow *w)
+{
+    BrowserWin *b = w ? w->platform : NULL;
+    if (!b || !b->qt || !mac_qt_can_save(b->qt))
+        return false;
+    char name[128];
+    au_bw_save_name(w, name, sizeof name);
+    mac_qt_save_mov(b->qt, name);
+    return true;
+}
+
 void browserwin_host(AuBrowserHost *h)
 {
     memset(h, 0, sizeof *h);

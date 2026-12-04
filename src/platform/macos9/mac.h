@@ -176,6 +176,9 @@ char *mac_choose_file_url(void);
 /* File > Save Page As: asks for a file (StandardPutFile) and writes the
  * active page's source to it, type TEXT, creator AURA. */
 void mac_save_page(AuBrowserWindow *w);
+/* If the window has a playing QuickTime stream, prompts to save it as a
+ * self-contained QuickTime 6 .mov and returns true. */
+bool browserwin_save_stream(AuBrowserWindow *w);
 /* Asks for a file (StandardPutFile, with prompt and the suggested name)
  * and writes text to it, type TEXT, creator AURA. False when cancelled
  * or when writing failed (an alert says so). */

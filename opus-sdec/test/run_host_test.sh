@@ -41,8 +41,13 @@ ffmpeg -y -v error -f lavfi -i "sine=frequency=440:sample_rate=48000:duration=2"
     -f webm "$OUT/test_audio.webm"
 
 echo "Running test_mp4ref..."
-"$OUT/test_mp4ref" "$OUT/test_dash.m4a" "$OUT/test_audio.webm" "$OUT/webm_packets.bin"
+"$OUT/test_mp4ref" "$OUT/test_dash.m4a" "$OUT/test_audio.webm" "$OUT/webm_packets.bin" \
+    "$OUT/test_dash_self.mov" "$OUT/test_webm_self.mov"
 
-echo "Decoding synthesized WebM Opus packets through Opus Decoder sdec..."
-"$OUT/host_test" "$OUT/webm_packets.bin" "$OUT/webm_decoded.pcm"
-ls -lh "$OUT/webm_decoded.pcm"
+echo "Verifying self-contained DASH .mov decodes cleanly via ffmpeg..."
+ffmpeg -v error -i "$OUT/test_dash_self.mov" -f null -
+
+echo "Verifying self-contained WebM Opus .mov extracts and decodes via Opus Decoder sdec..."
+python3 "$HERE/test/extract_mp4_opus.py" "$OUT/test_webm_self.mov" "$OUT/webm_self_packets.bin"
+"$OUT/host_test" "$OUT/webm_self_packets.bin" "$OUT/webm_self_decoded.pcm"
+ls -lh "$OUT/test_dash_self.mov" "$OUT/test_webm_self.mov" "$OUT/webm_self_decoded.pcm"

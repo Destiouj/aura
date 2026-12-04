@@ -528,6 +528,8 @@ static char *host_choose_file_url(void *ctx)
 static void host_save_page(void *ctx, AuBrowserWindow *w)
 {
     (void)ctx;
+    if (browserwin_save_stream(w))
+        return;
     mac_save_page(w);
 }
 

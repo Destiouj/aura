@@ -3941,7 +3941,7 @@ static bool main_download(AuPage *p, const AuFetchResponse *r, uint32_t handoff)
         html_escape_str(&b, r->url);
         au_buf_puts(&b, "\"></video><div class='meta'>");
         html_escape_str(&b, title);
-        au_buf_puts(&b, " &middot; QuickTime H.264 Stream</div></div></body></html>");
+        au_buf_puts(&b, " &middot; QuickTime Stream &middot; Cmd+S (File &rarr; Save Page As) saves offline .mov</div></div></body></html>");
         load_html_now(p, b.data, b.len, title);
         AuIRect vrect;
         if (au_docview_first_video_rect(p->dv, &vrect))
