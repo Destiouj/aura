@@ -238,7 +238,7 @@ void au_js_settings_default(AuJsSettings *s)
 #endif
 #endif
     s->slice_ms = 1000;
-    s->kill_ms = 10000;
+    s->kill_ms = 60000;
     s->online = true;
     s->cookies_enabled = true;
     s->storage_quota = 5u << 20;

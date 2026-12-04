@@ -1416,7 +1416,7 @@ static bool run_scripts(AuPage *p)
  * usable and Stop ends it: one task of Cloudflare's Turnstile challenge
  * (Slashdot, 2026-11-18) ran for more than 60 s of script in the Mac OS
  * 9 guest, and 0.33 s on the host. */
-#define UNPARKED_LIMIT_MS 10000
+#define UNPARKED_LIMIT_MS 60000
 
 /* AuDocViewCallbacks.script_yield, on the script's stack. */
 static int dv_script_yield(void *ctx, AuDocView *dv, uint32_t elapsed_ms)
