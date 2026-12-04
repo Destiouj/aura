@@ -47,7 +47,7 @@ static char *prompt_line(const char *prompt, const char *initial)
     HideDialogItem(d, DLG_CASE);
     SetDialogDefaultItem(d, DLG_OK);
     SetDialogCancelItem(d, DLG_CANCEL);
-    ShowWindow(GetDialogWindow(d));
+    ShowWindow((WindowPtr)d);
     short hit = 0;
     while (hit != DLG_OK && hit != DLG_CANCEL)
         ModalDialog(NULL, &hit);
