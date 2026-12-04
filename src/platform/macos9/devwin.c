@@ -22,6 +22,7 @@
  * check boxes, radio buttons and push buttons, which erase to it, sit on
  * the bands without a white box around them. */
 #include "mac.h"
+#include "github_mac.h"
 
 #include "browser/chrome.h"
 #include "browser/devwin_model.h"
@@ -418,6 +419,12 @@ static void h_open_url(void *ctx, const char *url)
 {
     (void)ctx;
     mac_open_url(url, true); /* in Aura, in a new tab */
+}
+
+static void h_post_issue(void *ctx, const char *suggested_title, const char *report, size_t len)
+{
+    (void)ctx;
+    mac_github_post_issue(suggested_title, report, len);
 }
 
 /* DLOG 201, the browser's Find dialog, with its Match Case check box
@@ -908,6 +915,7 @@ void devwin_show(WinKind kind)
     host.copy = h_copy;
     host.save_text = h_save_text;
     host.open_url = h_open_url;
+    host.post_issue = h_post_issue;
     host.ask_text = h_ask_text;
     host.run_timing = h_run_timing;
     host.busy = h_busy;

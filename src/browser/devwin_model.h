@@ -69,7 +69,7 @@ enum {
 #define AU_DEVWIN_FILTER_MAX 60
 #define AU_DEVWIN_INPUT_MAX 4000
 #define AU_DEVWIN_HISTORY 16 /* input lines Up and Down recall */
-#define AU_DEVWIN_MAX_BUTTONS 3
+#define AU_DEVWIN_MAX_BUTTONS 4
 #define AU_DEVWIN_MAX_TOGGLES 4
 
 /* What a kind of window has. */
@@ -101,7 +101,8 @@ typedef enum {
     AU_DEVWIN_RUN_TIMING,  /* Performance: AuDevWinHost.run_timing */
     AU_DEVWIN_REFRESH,     /* System Status: rebuilds the report now */
     AU_DEVWIN_SAVE,        /* Report a Problem: the report to a file (AuDevWinHost.save_text) */
-    AU_DEVWIN_OPEN_ISSUES, /* Report a Problem: AU_BUGREPORT_ISSUES_URL in a new tab */
+    AU_DEVWIN_POST_ISSUE,  /* Report a Problem: direct GitHub API upload to Destiouj/milla-v */
+    AU_DEVWIN_OPEN_ISSUES, /* Report a Problem: pre-filled Destiouj/milla-v/issues/new in a new tab */
     AU_DEVWIN_ACTIONS
 } AuDevWinAction;
 
@@ -176,6 +177,8 @@ typedef struct AuDevWinHost {
     void (*save_text)(void *ctx, const char *prompt, const char *name, const char *text, size_t len);
     /* Opens url in a new tab of the browser. */
     void (*open_url)(void *ctx, const char *url);
+    /* Report a Problem: uploads the full report directly via GitHub API. May be NULL. */
+    void (*post_issue)(void *ctx, const char *suggested_title, const char *report, size_t len);
     /* Asks for a line of text: shows prompt with initial selected.
      * Returns the text (UTF-8, au_alloc'd, the caller frees it), or NULL
      * when the user cancelled. */

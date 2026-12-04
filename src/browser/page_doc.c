@@ -45,8 +45,8 @@
 #define SIM_LOAD_MS 1400
 #define BUDGET_MS 40
 #define CHUNK 8192
-#define LAYOUT_INTERVAL_MS 300
-#define SCRIPT_BUDGET_MS 20 /* script time per idle call, on top of BUDGET_MS */
+#define LAYOUT_INTERVAL_MS 600
+#define SCRIPT_BUDGET_MS 50 /* script time per idle call, on top of BUDGET_MS */
 #define PAGE_INPUT_MAX 16    /* presses and keys kept while the script is parked */
 #define RENDER_HOLD_MS 5000  /* the longest a new document waits for its style sheets */
 

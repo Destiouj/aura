@@ -144,6 +144,9 @@ typedef struct AuPrefs {
     bool external_new_window;
     /* Check http://os94ever.arph.org/updates.txt on startup for newer builds. */
     bool check_updates;
+    /* Optional GitHub fine-grained token for direct Report a Problem uploads
+     * to Destiouj/milla-v (never included in bug reports). */
+    char *github_token;
 
     /* Content blocking (block_trackers is the switch; src/net/blocklist.h).
      * block_lists: ids of the catalogue lists in use, separated by spaces.

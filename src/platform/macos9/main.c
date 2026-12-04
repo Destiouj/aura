@@ -9,6 +9,7 @@
 #include "mac.h"
 #include "qt_mac.h"
 #include "updater_mac.h"
+#include "github_mac.h"
 
 #include "core/region.h"
 
@@ -1239,6 +1240,7 @@ static void idle_all(void)
         au_browser_evict_document(g_browser);
     mac_net_idle();
     mac_updater_idle();
+    mac_github_idle();
     au_downloads_idle(&g_browser->downloads, au_platform_time_ms());
     for (WindowPtr w = FrontWindow(); w;) {
         WindowPtr next = mac_next_window(w);
@@ -1345,7 +1347,7 @@ int main(void)
     while (!g_quitting) {
         long sleep = 20;
         if (au_browser_busy(g_browser) || au_downloads_busy(&g_browser->downloads) || mac_net_busy() ||
-            mac_updater_busy())
+            mac_updater_busy() || mac_github_busy())
             sleep = 2;
         else if (any_field_focused())
             sleep = 10; /* caret blink */

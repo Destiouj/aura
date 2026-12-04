@@ -3,6 +3,7 @@
 
 #include "browser.h"
 #include "bugreport.h"
+#include "credits.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -29,8 +30,8 @@ static const AuDevWinKindInfo kinds[AU_DEVWIN_KINDS] = {
      true,
      false,
      false,
-     {"This is all that Copy and Save take. It has no cookies, passwords or history. You can edit it after pasting.",
-      "Paste it into a new issue at github.com/matjam/aura/issues"}},
+     {"This is all that Copy, Save and Post take. No cookies, tokens, passwords or history are included.",
+      "Use Post to GitHub for instant full-log upload to github.com/Destiouj/milla-v/issues"}},
 };
 
 static const AuDevWinButton text_buttons[] = {{AU_DEVWIN_COPY_ALL, "Copy All", 80}, {AU_DEVWIN_FIND, "Find...", 66}};
@@ -40,9 +41,10 @@ static const AuDevWinButton perf_buttons[] = {
     {AU_DEVWIN_COPY_ALL, "Copy All", 80}, {AU_DEVWIN_FIND, "Find...", 66}, {AU_DEVWIN_RUN_TIMING, "Run Timing Test", 130}};
 static const AuDevWinButton status_buttons[] = {
     {AU_DEVWIN_COPY_ALL, "Copy All", 80}, {AU_DEVWIN_FIND, "Find...", 66}, {AU_DEVWIN_REFRESH, "Refresh", 76}};
-static const AuDevWinButton report_buttons[] = {{AU_DEVWIN_COPY_ALL, "Copy Report", 104},
-                                                {AU_DEVWIN_SAVE, "Save Report...", 116},
-                                                {AU_DEVWIN_OPEN_ISSUES, "Open GitHub Issues", 150}};
+static const AuDevWinButton report_buttons[] = {{AU_DEVWIN_COPY_ALL, "Copy Report", 96},
+                                                {AU_DEVWIN_SAVE, "Save...", 72},
+                                                {AU_DEVWIN_POST_ISSUE, "Post to GitHub...", 124},
+                                                {AU_DEVWIN_OPEN_ISSUES, "Open in Browser", 124}};
 
 static const AuDevWinToggle console_toggles[] = {{AU_DEVWIN_SHOW_ERRORS, "Errors", 62, false, true},
                                                  {AU_DEVWIN_SHOW_WARNINGS, "Warnings", 76, false, true},
@@ -713,6 +715,73 @@ AuDevWinResult au_devwin_ask_find(AuDevWin *dw)
 
 /* ---- Buttons and toggles ---- */
 
+static void suggested_issue_title(const AuDevWin *dw, char *out, size_t cap)
+{
+    AuPage *p = cur_page(dw);
+    const char *url = p ? au_page_url(p) : NULL;
+    if (url && url[0]) {
+        const char *h = strstr(url, "://");
+        h = h ? h + 3 : url;
+        size_t n = 0;
+        while (h[n] && h[n] != '/' && h[n] != '?' && h[n] != '#' && n < 64)
+            n++;
+        if (n > 0) {
+            snprintf(out, cap, "Milla %s: %.*s", AU_VERSION, (int)n, h);
+            return;
+        }
+    }
+    snprintf(out, cap, "Milla %s problem report", AU_VERSION);
+}
+
+static bool append_url_encoded(AuBuf *out, const char *s, size_t n, size_t max_out)
+{
+    static const char hx[] = "0123456789ABCDEF";
+    size_t start = out->len;
+    for (size_t i = 0; i < n; i++) {
+        unsigned char c = (unsigned char)s[i];
+        bool safe = (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-' ||
+                    c == '_' || c == '.' || c == '~';
+        size_t need = safe ? 1u : 3u;
+        if (max_out > 0 && (out->len - start) + need > max_out)
+            return false; /* truncated */
+        if (safe) {
+            au_buf_putc(out, (char)c);
+        } else {
+            char enc[3] = {'%', hx[c >> 4], hx[c & 15u]};
+            au_buf_append(out, enc, 3);
+        }
+    }
+    return true;
+}
+
+static void open_prefilled_github_issue(AuDevWin *dw)
+{
+    if (!dw->host.open_url)
+        return;
+    /* Always copy the full big report to the clipboard first so Cmd+V pastes
+     * everything cleanly even when the report exceeds GitHub's URL limit. */
+    (void)copy_all(dw);
+
+    char title[128];
+    suggested_issue_title(dw, title, sizeof title);
+
+    AuBuf u;
+    au_buf_init(&u);
+    au_buf_puts(&u, AU_BUGREPORT_ISSUES_URL);
+    au_buf_puts(&u, "?title=");
+    append_url_encoded(&u, title, strlen(title), 300);
+    if (dw->text.data && dw->text.len > 0) {
+        au_buf_puts(&u, "&body=");
+        bool fit = append_url_encoded(&u, dw->text.data, dw->text.len, 5600);
+        if (!fit) {
+            const char *tail = "\n```\n\n<!-- Full big log copied to clipboard: press Cmd+V here to paste it all -->\n";
+            append_url_encoded(&u, tail, strlen(tail), 400);
+        }
+    }
+    dw->host.open_url(dw->host.ctx, au_buf_cstr(&u));
+    au_buf_free(&u);
+}
+
 AuDevWinResult au_devwin_run(AuDevWin *dw, AuDevWinAction action)
 {
     const AuDevWinButton *b;
@@ -739,9 +808,15 @@ AuDevWinResult au_devwin_run(AuDevWin *dw, AuDevWinAction action)
         return AU_DEVWIN_DONE;
     case AU_DEVWIN_REFRESH: au_devwin_refresh(dw, true); return AU_DEVWIN_DONE;
     case AU_DEVWIN_SAVE: return save_report(dw);
+    case AU_DEVWIN_POST_ISSUE:
+        if (dw->host.post_issue) {
+            char title[128];
+            suggested_issue_title(dw, title, sizeof title);
+            dw->host.post_issue(dw->host.ctx, title, dw->text.data ? dw->text.data : "", dw->text.len);
+        }
+        return AU_DEVWIN_DONE;
     case AU_DEVWIN_OPEN_ISSUES:
-        if (dw->host.open_url)
-            dw->host.open_url(dw->host.ctx, AU_BUGREPORT_ISSUES_URL);
+        open_prefilled_github_issue(dw);
         return AU_DEVWIN_DONE;
     default: return AU_DEVWIN_NOTHING;
     }

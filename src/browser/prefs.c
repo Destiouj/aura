@@ -92,6 +92,7 @@ static const Key keys[] = {
     S("cookies.sites", cookie_sites),
     B("links.external_new_window", external_new_window),
     B("updates.check_on_startup", check_updates),
+    S("github.token", github_token),
     S("blocking.lists", block_lists),
     S("blocking.custom", block_custom),
     S("blocking.allow", block_allow),
