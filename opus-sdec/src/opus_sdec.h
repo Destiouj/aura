@@ -15,7 +15,7 @@
 #define kOpusComponentType         OPUS_FOURCC('s', 'd', 'e', 'c')
 #define kOpusComponentSubType      OPUS_FOURCC('O', 'p', 'u', 's')
 #define kOpusComponentManufacturer OPUS_FOURCC('O', 'p', 'u', 's')
-#define kOpusComponentVersion      0x00010000L
+#define kOpusComponentVersion      0x00010001L
 
 /* Common Mac OS error codes */
 enum {

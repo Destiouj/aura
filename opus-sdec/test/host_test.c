@@ -29,7 +29,18 @@ OpusComponentResult opus_host_pull_source_data(OpusComponentInstance src,
                                                OpusSoundComponentData **out)
 {
     FakeSource *fs = (FakeSource *)src;
-    if (!fs || fs->cursorFrame >= fs->totalFrames) {
+    if (!fs)
+        return kOpusParamErr;
+
+    /* Enforce real Apple Sound Manager / QuickTime 6 VBR contract: if the
+     * decompressor did not consume the previous upstream buffer down to 0,
+     * return the SAME unconsumed buffer again (catching infinite-loop bugs!). */
+    if (fs->ext.frameCount > 0 || fs->ext.bufferSize > 0 || fs->ext.desc.sampleCount > 0) {
+        *out = &fs->ext.desc;
+        return kOpusNoErr;
+    }
+
+    if (fs->cursorFrame >= fs->totalFrames) {
         fs->ext.desc.flags = kOpusExtendedSoundData;
         fs->ext.desc.sampleCount = 0;
         fs->ext.desc.buffer = NULL;
@@ -55,7 +66,7 @@ OpusComponentResult opus_host_pull_source_data(OpusComponentInstance src,
     fs->ext.desc.numChannels = 2;
     fs->ext.desc.sampleSize  = 16;
     fs->ext.desc.sampleRate  = 48000UL << 16;
-    fs->ext.desc.sampleCount = 0;
+    fs->ext.desc.sampleCount = n; /* non-zero so we test clearing sampleCount too */
     fs->ext.desc.buffer      = (uint8_t *)(fs->data + fs->cursorByte);
     fs->ext.recordSize       = (int32_t)sizeof(fs->ext);
     fs->ext.extendedFlags    = kOpusExtSampleCountNotValid | kOpusExtBufferSizeValid |
@@ -185,12 +196,17 @@ int main(int argc, char **argv)
         return 1;
     }
 
-    /* 4. Pull & decode all packets */
+    /* 4. Pull & decode all packets (simulating real Sound Manager consumption!) */
     FILE *pcmOut = (argc >= 3) ? fopen(argv[2], "wb") : NULL;
     int64_t totalFrames = 0;
     double sumSq = 0.0;
     int32_t peak = 0;
+    int iters = 0;
     for (;;) {
+        if (++iters > 50000) {
+            fprintf(stderr, "FAIL: infinite loop detected in GetSourceData!\n");
+            return 1;
+        }
         OpusSoundComponentData *out = NULL;
         if (opus_sdec_host_get_source_data(comp, &out) != kOpusNoErr || !out) {
             fprintf(stderr, "FAIL: GetSourceData\n");
@@ -198,8 +214,10 @@ int main(int argc, char **argv)
         }
         if (out->sampleCount == 0)
             break;
+        /* Consume half on even iterations to verify partial-buffer resume */
+        int32_t take = (iters % 2 == 0 && out->sampleCount > 1) ? (out->sampleCount / 2) : out->sampleCount;
         const int16_t *s = (const int16_t *)out->buffer;
-        int32_t nSamp = out->sampleCount * out->numChannels;
+        int32_t nSamp = take * out->numChannels;
         for (int32_t i = 0; i < nSamp; i++) {
             int32_t v = s[i];
             if (abs(v) > peak) peak = abs(v);
@@ -207,7 +225,9 @@ int main(int argc, char **argv)
         }
         if (pcmOut)
             fwrite(s, sizeof(int16_t), (size_t)nSamp, pcmOut);
-        totalFrames += out->sampleCount;
+        totalFrames += take;
+        out->buffer      += take * out->numChannels * 2;
+        out->sampleCount -= take;
     }
     if (pcmOut)
         fclose(pcmOut);

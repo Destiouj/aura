@@ -51,6 +51,7 @@ typedef struct OpusGlobals {
 
     /* Current upstream compressed buffer cursor (valid until next pull) */
     OpusSoundComponentData *srcData;
+    const uint8_t          *srcBase;
     int32_t                 srcFrameIdx;
     int32_t                 srcFrameCount;
     int32_t                 srcByteOff;
@@ -268,6 +269,7 @@ static OpusComponentResult pull_upstream(OpusComponentInstance src, OpusSoundCom
 static void clear_source_cursor(OpusGlobals *g)
 {
     g->srcData       = NULL;
+    g->srcBase       = NULL;
     g->srcFrameIdx   = 0;
     g->srcFrameCount = 0;
     g->srcByteOff    = 0;
@@ -276,6 +278,58 @@ static void clear_source_cursor(OpusGlobals *g)
     g->srcFrameSizes = NULL;
     g->srcUsesCommon = 0;
     g->srcUsesArray  = 0;
+}
+
+static void exhaust_upstream_buffer(OpusGlobals *g)
+{
+    OpusSoundComponentData *src = g->srcData;
+    if (!src)
+        return;
+    src->sampleCount = 0;
+    if (src->flags & kOpusExtendedSoundData) {
+        OpusExtendedSoundComponentData *ext = (OpusExtendedSoundComponentData *)src;
+        if (ext->extendedFlags & kOpusExtBufferSizeValid)
+            ext->bufferSize = 0;
+        if (ext->extendedFlags & kOpusExtFrameSizesValid)
+            ext->frameCount = 0;
+    }
+    g->srcFrameIdx = g->srcFrameCount;
+}
+
+static void consume_upstream_packet(OpusGlobals *g, int32_t pktLen, int32_t decodedFrames)
+{
+    OpusSoundComponentData *src = g->srcData;
+    g->srcByteOff += pktLen;
+    g->srcFrameIdx++;
+    if (!src)
+        return;
+
+    /* Advance the upstream descriptor in place per Apple's Sound Manager 3.x /
+     * QuickTime 6 VBR contract so SoundComponentGetSourceData knows we consumed
+     * these bytes/frames and loads the NEXT chunk instead of repeating! */
+    if (src->buffer)
+        src->buffer += pktLen;
+
+    if (src->flags & kOpusExtendedSoundData) {
+        OpusExtendedSoundComponentData *ext = (OpusExtendedSoundComponentData *)src;
+        int32_t eflags = ext->extendedFlags;
+        if (eflags & kOpusExtBufferSizeValid)
+            ext->bufferSize = (ext->bufferSize > pktLen) ? (ext->bufferSize - pktLen) : 0;
+        if (eflags & kOpusExtFrameSizesValid) {
+            if (ext->frameCount > 0)
+                ext->frameCount--;
+            if (ext->frameSizesArray)
+                ext->frameSizesArray++;
+        }
+        if (g->srcFrameIdx >= g->srcFrameCount) {
+            exhaust_upstream_buffer(g);
+        } else if (src->sampleCount > 0) {
+            int32_t dec = (src->sampleCount <= g->srcFrameCount) ? 1 : decodedFrames;
+            src->sampleCount = (src->sampleCount > dec) ? (src->sampleCount - dec) : 0;
+        }
+    } else {
+        src->sampleCount = 0;
+    }
 }
 
 static int init_opus_decoder(OpusGlobals *g, int channels)
@@ -310,7 +364,10 @@ static int init_opus_decoder(OpusGlobals *g, int channels)
 
 static void reset_stream(OpusGlobals *g)
 {
+    exhaust_upstream_buffer(g);
     clear_source_cursor(g);
+    g->outDesc.sampleCount = 0;
+    g->outDesc.buffer      = (uint8_t *)g->pcmBuf;
     if (g->dec)
         opus_decoder_ctl(g->dec, OPUS_RESET_STATE);
     g->preSkipRemaining = g->dops.valid ? (uint32_t)g->dops.preSkip : 0;
@@ -531,6 +588,7 @@ static OpusComponentResult OpusSetInfo(OpusGlobals *g, OpusSoundSource sourceID,
 
 static int fetch_next_source_buffer(OpusGlobals *g)
 {
+    exhaust_upstream_buffer(g);
     clear_source_cursor(g);
     OpusSoundComponentData *src = NULL;
     OpusComponentResult err = pull_upstream(g->sourceComponent, &src);
@@ -560,6 +618,7 @@ static int fetch_next_source_buffer(OpusGlobals *g)
             return 0; /* EOF */
 
         g->srcData    = src;
+        g->srcBase    = src->buffer;
         g->srcBufSize = (eflags & kOpusExtBufferSizeValid) ? ext->bufferSize : 0;
 
         if ((eflags & kOpusExtFrameSizesValid) && ext->frameSizesArray && ext->frameCount > 0) {
@@ -586,6 +645,7 @@ static int fetch_next_source_buffer(OpusGlobals *g)
     if (!src->buffer || src->sampleCount <= 0)
         return 0;
     g->srcData       = src;
+    g->srcBase       = src->buffer;
     g->srcBufSize    = src->sampleCount;
     g->srcFrameCount = 1;
     return 1;
@@ -595,6 +655,13 @@ static OpusComponentResult OpusGetSourceData(OpusGlobals *g, OpusSoundComponentD
 {
     if (!g || !sourceData)
         return kOpusParamErr;
+
+    /* If downstream Sound Manager hasn't finished consuming our previous PCM
+     * buffer yet, return the remaining frames untouched. */
+    if (g->outDesc.sampleCount > 0) {
+        *sourceData = &g->outDesc;
+        return kOpusNoErr;
+    }
 
     if (!g->dec && init_opus_decoder(g, g->channels > 0 ? g->channels : 2) != 0)
         return kOpusMemFullErr;
@@ -622,11 +689,11 @@ static OpusComponentResult OpusGetSourceData(OpusGlobals *g, OpusSoundComponentD
         }
 
         if (pktLen <= 0 || (g->srcBufSize > 0 && g->srcByteOff + pktLen > g->srcBufSize)) {
-            g->srcFrameIdx = g->srcFrameCount;
+            exhaust_upstream_buffer(g);
             continue;
         }
 
-        const uint8_t *pkt = g->srcData->buffer + g->srcByteOff;
+        const uint8_t *pkt = g->srcBase + g->srcByteOff;
         int avail = OPUS_MAX_FRAME_SAMPLES - outFrames;
 
         /* Check packet duration before decoding so we never overflow pcmBuf. */
@@ -640,8 +707,7 @@ static OpusComponentResult OpusGetSourceData(OpusGlobals *g, OpusSoundComponentD
                                   g->pcmBuf + outFrames * g->channels,
                                   avail, 0);
 
-        g->srcByteOff += pktLen;
-        g->srcFrameIdx++;
+        consume_upstream_packet(g, pktLen, decoded > 0 ? decoded : 960);
         g->packetsDecoded++;
 
         if (decoded < 0) {
