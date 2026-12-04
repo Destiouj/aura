@@ -88,7 +88,7 @@ jobs:
       - name: Install what the toolchain runs with
         run: |
           sudo apt-get update -q
-          sudo apt-get install -y -q $RETRO68_DEPS
+          sudo apt-get install -y -q $RETRO68_DEPS ffmpeg
       - name: Stamp CI build version
         run: |
           base=$(tools/version.sh)
@@ -96,8 +96,12 @@ jobs:
           ver="${maj_min}.${GITHUB_RUN_NUMBER}"
           sed -i "s/^#define AU_VERSION \"[^\"]*\"/#define AU_VERSION \"${ver}\"/" src/browser/credits.h
           echo "Building Milla version: $(tools/version.sh)"
-      - name: Build
+      - name: Test Opus Decoder on host
+        run: sh opus-sdec/test/run_host_test.sh
+      - name: Build Milla
         run: ./build.sh ppc
+      - name: Build Opus Decoder (QuickTime 6 sdec)
+        run: sh opus-sdec/build_ppc.sh
       - name: Name the artifacts
         id: names
         run: |
@@ -117,4 +121,12 @@ jobs:
         with:
           name: ${{ steps.names.outputs.sea }}
           path: build/ppc/dist/Milla-${{ steps.names.outputs.version }}.sea.bin
+          if-no-files-found: error
+      - name: Upload Opus Decoder component
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: Opus-Decoder-1.0-${{ steps.names.outputs.version }}
+          path: |
+            opus-sdec/build/ppc/Opus_Decoder_1.0.hqx
+            opus-sdec/build/ppc/Opus_Decoder_1.0.bin
           if-no-files-found: error

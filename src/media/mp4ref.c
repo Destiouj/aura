@@ -534,6 +534,100 @@ static size_t emit_qt_audio_entry(const uint8_t *old, size_t old_len, uint8_t *o
     return at - at0;
 }
 
+/* Converts an ISO/MOV 'Opus' sample entry into QuickTime 6's version-1 VBR
+ * SoundDescription layout with compressionID = -2 (variableCompression),
+ * 48000 Hz sample rate, 960 samplesPerPacket, and a 'wave' atom wrapping
+ * 'frma'('Opus') + 'dOps' + terminator so our Opus 'sdec' receives dOps via
+ * SoundComponentSetInfo(siDecompressionParams). */
+static size_t emit_qt_opus_entry(const uint8_t *old, size_t old_len, uint8_t *out, size_t at0)
+{
+    if (old_len < 36)
+        return 0;
+    uint16_t ver = rd16(old + 16);
+    size_t hdr_end = (ver == 0) ? 36u : (ver == 1 ? 52u : (ver == 2 ? 72u : 0u));
+    if (hdr_end == 0 || hdr_end > old_len)
+        return 0;
+
+    const uint8_t *dops = NULL;
+    size_t dops_len = 0;
+    size_t off = hdr_end;
+    while (off + 8 <= old_len) {
+        uint32_t sz = rd32(old + off);
+        if (sz < 8 || (size_t)sz > old_len - off)
+            break;
+        if (is_type(old + off + 4, "dOps")) {
+            dops = old + off;
+            dops_len = (size_t)sz;
+            break;
+        }
+        if (is_type(old + off + 4, "wave")) {
+            size_t woff = off + 8u;
+            size_t wend = off + (size_t)sz;
+            while (woff + 8u <= wend) {
+                uint32_t wsz = rd32(old + woff);
+                if (wsz < 8u || (size_t)wsz > wend - woff)
+                    break;
+                if (is_type(old + woff + 4, "dOps")) {
+                    dops = old + woff;
+                    dops_len = (size_t)wsz;
+                    break;
+                }
+                woff += (size_t)wsz;
+            }
+            if (dops)
+                break;
+        }
+        off += (size_t)sz;
+    }
+
+    uint16_t channels = rd16(old + 24);
+    if (dops && dops_len >= 19u) {
+        uint8_t dch = dops[9];
+        if (dch >= 1 && dch <= 2)
+            channels = (uint16_t)dch;
+    }
+    if (channels < 1)
+        channels = 1;
+    if (channels > 2)
+        channels = 2;
+
+    /* wave = header(8) + frma(12) + [dOps] + terminator(8) */
+    size_t wave_len = 8u + 12u + dops_len + 8u;
+    size_t new_len = 52u + wave_len;
+    if (new_len > 0xFFFFFFFFu || wave_len > 0xFFFFFFFFu)
+        return 0;
+
+    size_t at = at0;
+    put32(out, &at, (uint32_t)new_len);
+    put_type(out, &at, "Opus");
+    put32(out, &at, 0);
+    put16(out, &at, 0);                 /* reserved[6] */
+    put_bytes(out, &at, old + 14, 2);   /* data ref index */
+    put16(out, &at, 1);                 /* version 1 */
+    put16(out, &at, 0);                 /* revision */
+    put32(out, &at, 0);                 /* vendor */
+    put16(out, &at, channels);          /* channels */
+    put16(out, &at, 16);                /* sample size */
+    put16(out, &at, AU_MP4_VAR_COMP);   /* compressionID = -2 (VBR) */
+    put16(out, &at, 0);                 /* packet size */
+    put32(out, &at, 48000u << 16);      /* sample rate = 48000.0 (16.16 fixed) */
+    put32(out, &at, 960u);              /* samplesPerPacket (20 ms @ 48 kHz) */
+    put32(out, &at, 0);                 /* bytesPerPacket (VBR) */
+    put32(out, &at, 0);                 /* bytesPerFrame (VBR) */
+    put32(out, &at, 2);                 /* bytesPerSample (16-bit PCM) */
+    put32(out, &at, (uint32_t)wave_len);
+    put_type(out, &at, "wave");
+    put32(out, &at, 12);
+    put_type(out, &at, "frma");
+    put_type(out, &at, "Opus");
+    if (dops && dops_len > 0)
+        put_bytes(out, &at, dops, dops_len);
+    put32(out, &at, 8);
+    put32(out, &at, 0);                 /* terminator */
+
+    return at - at0;
+}
+
 typedef struct Frame {
     size_t off;
     size_t end;
@@ -633,6 +727,10 @@ static bool rebuild_moov(const uint8_t *in, size_t start, size_t end, uint8_t *o
                                 heaac_sr[trak_idx] = core_sr;
                         }
                     }
+                } else if (is_type(in + e + 4, "Opus")) {
+                    w = emit_qt_opus_entry(in + e, en, out, *at);
+                    if (w > 0 && !out && info)
+                        info->audio_converted++;
                 }
                 if (w > 0)
                     *at += w;

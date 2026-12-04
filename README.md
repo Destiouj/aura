@@ -87,9 +87,10 @@ Milla embeds QuickTime 6's `MovieController` directly inside the browser window 
 - **Direct `http://` `.mp4` / `.m4v` / `.mov` / `.m4a` links:** Fetches only the remote `moov` box (skipping `mdat` via HTTP `Range`), rewrites it into a QuickTime 6 reference movie (`url ` data references + QuickTime v1 `mp4a` `wave`/`esds` audio, with explicit HE-AAC downgraded to its AAC-LC core), and streams inside the tab.
 - **HTML5 `<video>` elements:** Renders a Play overlay on `<video>` boxes and streams inline inside the page when clicked.
 
-**Requirements for H.264 + AAC playback:**
+**Requirements for H.264 + AAC / Opus playback:**
 - **QuickTime 6.0.3** for Mac OS 9 (stock Mac OS 9.2.2 ships with QuickTime 5.0.2, which cannot parse MP4/AAC).
 - **H264-Classic 1.0** (`H264 Decoder 1.0` + `AVCDecLib` placed in `System Folder:Extensions`), available on the plain-HTTP download portal below or from [smithwicks-red/h264-classic](https://github.com/smithwicks-red/h264-classic).
+- **Opus Decoder 1.0** (`opus-sdec/`, single-file QuickTime 6 `'sdec'` component powered by fixed-point [libopus 1.5.2](https://opus-codec.org/) placed in `System Folder:Extensions`), for lighter Opus audio tracks in `.mp4`/`.mov`/`.m4a`.
 
 ## Download
 
