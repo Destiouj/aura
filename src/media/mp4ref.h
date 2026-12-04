@@ -47,6 +47,7 @@ typedef struct AuMp4MoovScan {
 typedef struct AuMp4RefInfo {
     int dref_count;
     int audio_converted;
+    int heaac_downgraded;
     int iods_dropped;
     int width;  /* visual track width in pixels, or 0 if unknown */
     int height; /* visual track height in pixels, or 0 if unknown */

@@ -304,11 +304,163 @@ static void put_type(uint8_t *out, size_t *at, const char t[4])
     put_bytes(out, at, t, 4);
 }
 
+/* MPEG-4 sampling frequency index table (ISO/IEC 14496-3). */
+static const uint32_t kAacSampleRates[13] = {
+    96000u, 88200u, 64000u, 48000u, 44100u, 32000u, 24000u, 22050u, 16000u, 12000u, 11025u, 8000u, 7350u
+};
+
+/* Parses an MPEG-4 descriptor tag + 7-bit expandable length at in[off..end).
+ * Advances *off to the descriptor's payload and sets *pay_len. */
+static bool read_mp4_desc(const uint8_t *in, size_t end, size_t *off, uint8_t *tag, size_t *pay_len)
+{
+    if (*off + 2 > end)
+        return false;
+    *tag = in[(*off)++];
+    size_t len = 0;
+    for (int i = 0; i < 4; i++) {
+        if (*off >= end)
+            return false;
+        uint8_t b = in[(*off)++];
+        len = (len << 7) | (size_t)(b & 0x7Fu);
+        if (!(b & 0x80u))
+            break;
+    }
+    if (len > end - *off)
+        return false;
+    *pay_len = len;
+    return true;
+}
+
+/* QuickTime 6.0.3 (2002) predates HE-AAC / SBR (audioObjectType 5 or 29) and
+ * produces silence when esds advertises AOT=5. Because HE-AAC frames carry a
+ * backwards-compatible AAC-LC core (half sample rate, 1024 core samples per
+ * frame), rewriting the esds DecoderSpecificInfo down to 2-byte AAC-LC (AOT=2)
+ * lets QuickTime 6 decode the AAC-LC core natively.
+ *
+ * Returns rewritten esds length (always 39 bytes) into out_esds[39] and sets
+ * *core_sr_hz when an explicit HE-AAC config was downgraded; returns 0 if esds
+ * should be kept verbatim. */
+static size_t maybe_downgrade_heaac_esds(const uint8_t *esds, size_t esds_len, uint8_t out_esds[39],
+                                         uint32_t *core_sr_hz)
+{
+    if (esds_len < 20)
+        return 0;
+    size_t off = 12; /* box header(8) + version/flags(4) */
+    uint8_t tag = 0;
+    size_t es_len = 0;
+    if (!read_mp4_desc(esds, esds_len, &off, &tag, &es_len) || tag != 0x03)
+        return 0;
+    size_t es_end = off + es_len;
+    if (off + 3 > es_end)
+        return 0;
+    uint16_t es_id = rd16(esds + off);
+    uint8_t es_flags = esds[off + 2];
+    off += 3;
+    if (es_flags & 0x80u) { /* streamDependenceFlag */
+        if (off + 2 > es_end)
+            return 0;
+        off += 2;
+    }
+    if (es_flags & 0x40u) { /* URL_Flag */
+        if (off + 1 > es_end)
+            return 0;
+        size_t ulen = esds[off++];
+        if (off + ulen > es_end)
+            return 0;
+        off += ulen;
+    }
+    if (es_flags & 0x20u) { /* OCRstreamFlag */
+        if (off + 2 > es_end)
+            return 0;
+        off += 2;
+    }
+
+    size_t dcd_len = 0;
+    if (!read_mp4_desc(esds, es_end, &off, &tag, &dcd_len) || tag != 0x04)
+        return 0;
+    size_t dcd_end = off + dcd_len;
+    if (off + 13 > dcd_end)
+        return 0;
+    uint8_t obj_type_ind = esds[off];
+    if (obj_type_ind != 0x40) /* MPEG-4 Audio */
+        return 0;
+    uint32_t max_br = rd32(esds + off + 5);
+    uint32_t avg_br = rd32(esds + off + 9);
+    off += 13;
+
+    size_t dsi_len = 0;
+    if (!read_mp4_desc(esds, dcd_end, &off, &tag, &dsi_len) || tag != 0x05)
+        return 0;
+    const uint8_t *asc = esds + off;
+
+    uint8_t aot = (dsi_len >= 1) ? (uint8_t)(asc[0] >> 3) : 0;
+    uint8_t core_sr_idx = 0;
+    uint8_t chan_cfg = 0;
+    bool downgrade = false;
+
+    if ((aot == 5 || aot == 29) && dsi_len >= 3) {
+        /* Explicit hierarchical SBR / PS: AOT(5) core_sr(4) chan(4) ext_sr(4) ext_aot(5). */
+        core_sr_idx = (uint8_t)(((asc[0] & 0x07u) << 1) | (asc[1] >> 7));
+        chan_cfg = (uint8_t)((asc[1] >> 3) & 0x0Fu);
+        uint8_t ext_aot = (uint8_t)((asc[2] >> 2) & 0x1Fu);
+        if (ext_aot == 2 && core_sr_idx < 13 && chan_cfg >= 1 && chan_cfg <= 7)
+            downgrade = true;
+    } else if (aot == 2 && dsi_len >= 5) {
+        /* Explicit backwards-compatible SBR: 2-byte AAC-LC + 11-bit 0x2b7 sync + 5-bit AOT=5 + sbrPresent=1. */
+        if (asc[2] == 0x56 && asc[3] == 0xE5 && (asc[4] & 0x80u)) {
+            core_sr_idx = (uint8_t)(((asc[0] & 0x07u) << 1) | (asc[1] >> 7));
+            chan_cfg = (uint8_t)((asc[1] >> 3) & 0x0Fu);
+            if (core_sr_idx < 13 && chan_cfg >= 1 && chan_cfg <= 7)
+                downgrade = true;
+        }
+    }
+
+    if (!downgrade)
+        return 0;
+
+    uint8_t asc0 = (uint8_t)((2u << 3) | (core_sr_idx >> 1));
+    uint8_t asc1 = (uint8_t)(((core_sr_idx & 1u) << 7) | (chan_cfg << 3));
+
+    /* Emit clean 39-byte esds box with 2-byte AAC-LC AudioSpecificConfig. */
+    size_t at = 0;
+    put32(out_esds, &at, 39);
+    put_type(out_esds, &at, "esds");
+    put32(out_esds, &at, 0);          /* version + flags */
+    out_esds[at++] = 0x03;            /* ES_DescrTag */
+    out_esds[at++] = 25;              /* ES payload length */
+    put16(out_esds, &at, es_id ? es_id : 2);
+    out_esds[at++] = 0x00;            /* flags */
+    out_esds[at++] = 0x04;            /* DecoderConfigDescrTag */
+    out_esds[at++] = 17;              /* DCD payload length */
+    out_esds[at++] = 0x40;            /* MPEG-4 Audio */
+    out_esds[at++] = 0x15;            /* AudioStream */
+    out_esds[at++] = 0x00;
+    out_esds[at++] = 0x00;
+    out_esds[at++] = 0x00;            /* bufferSizeDB */
+    put32(out_esds, &at, max_br ? max_br : 64000u);
+    put32(out_esds, &at, avg_br ? avg_br : 48000u);
+    out_esds[at++] = 0x05;            /* DecSpecificInfoTag */
+    out_esds[at++] = 2;               /* 2-byte AAC-LC ASC */
+    out_esds[at++] = asc0;
+    out_esds[at++] = asc1;
+    out_esds[at++] = 0x06;            /* SLConfigDescrTag */
+    out_esds[at++] = 1;
+    out_esds[at++] = 0x02;
+
+    if (core_sr_hz)
+        *core_sr_hz = kAacSampleRates[core_sr_idx];
+    return at;
+}
+
 /* Converts an ISO version-0 'mp4a' sample entry into QuickTime's version-1
  * layout with a 'wave' atom wrapping 'frma' + 'mp4a' + 'esds' + terminator.
+ * Also downgrades explicit HE-AAC (AOT=5/29) esds to its AAC-LC core so
+ * QuickTime 6.0.3 decodes it with sound.
  * Returns emitted byte count, or 0 if it should be copied verbatim. */
-static size_t emit_qt_audio_entry(const uint8_t *old, size_t old_len, uint8_t *out, size_t at0)
+static size_t emit_qt_audio_entry(const uint8_t *old, size_t old_len, uint8_t *out, size_t at0, uint32_t *heaac_core_sr)
 {
+    if (heaac_core_sr)
+        *heaac_core_sr = 0;
     if (old_len < 36)
         return 0;
     if (rd16(old + 16) != 0)
@@ -330,6 +482,16 @@ static size_t emit_qt_audio_entry(const uint8_t *old, size_t old_len, uint8_t *o
     if (!esds)
         return 0;
 
+    uint8_t lc_esds[39];
+    uint32_t core_sr = 0;
+    size_t lc_len = maybe_downgrade_heaac_esds(esds, esds_len, lc_esds, &core_sr);
+    if (lc_len > 0) {
+        esds = lc_esds;
+        esds_len = lc_len;
+        if (heaac_core_sr)
+            *heaac_core_sr = core_sr;
+    }
+
     /* wave = header(8) + frma(12) + mp4a(12) + esds + terminator(8) */
     size_t wave_len = 8u + 12u + 12u + esds_len + 8u;
     size_t new_len = 8u + 6u + 2u + 2u + 2u + 4u + 2u + 2u + 2u + 2u + 4u + 16u + wave_len;
@@ -349,7 +511,10 @@ static size_t emit_qt_audio_entry(const uint8_t *old, size_t old_len, uint8_t *o
     put_bytes(out, &at, old + 26, 2);   /* sample size */
     put16(out, &at, AU_MP4_VAR_COMP);
     put16(out, &at, 0);                 /* packet size */
-    put_bytes(out, &at, old + 32, 4);   /* sample rate (16.16 fixed) */
+    if (core_sr > 0 && core_sr <= 65535u)
+        put32(out, &at, core_sr << 16); /* core sample rate (16.16 fixed) */
+    else
+        put_bytes(out, &at, old + 32, 4); /* sample rate (16.16 fixed) */
     put32(out, &at, AU_MP4_AAC_SPP);
     put32(out, &at, 0);                 /* bytesPerPacket */
     put32(out, &at, 0);                 /* bytesPerFrame */
@@ -376,12 +541,16 @@ typedef struct Frame {
     bool has_size;
 } Frame;
 
+#define AU_MP4_MAX_TRAKS 16
+
 /* Iterative two-pass rewriter (out == NULL measures; out != NULL writes). */
 static bool rebuild_moov(const uint8_t *in, size_t start, size_t end, uint8_t *out, size_t *at, const char *url,
-                         size_t url_len, AuMp4RefInfo *info)
+                         size_t url_len, AuMp4RefInfo *info, uint32_t heaac_sr[AU_MP4_MAX_TRAKS],
+                         bool heaac_halved[AU_MP4_MAX_TRAKS])
 {
     Frame stack[AU_MP4_MAX_NEST_DEPTH];
     int sp = 0;
+    int trak_idx = -1;
     stack[0].off = start;
     stack[0].end = end;
     stack[0].size_at = 0;
@@ -420,6 +589,8 @@ static bool rebuild_moov(const uint8_t *in, size_t start, size_t end, uint8_t *o
         put_bytes(out, at, t, 4);
 
         if (is_container(t)) {
+            if (is_type(t, "trak"))
+                trak_idx++;
             if (sp + 1 >= AU_MP4_MAX_NEST_DEPTH)
                 return false;
             sp++;
@@ -450,9 +621,18 @@ static bool rebuild_moov(const uint8_t *in, size_t start, size_t end, uint8_t *o
                     break;
                 size_t w = 0;
                 if (is_type(in + e + 4, "mp4a")) {
-                    w = emit_qt_audio_entry(in + e, en, out, *at);
-                    if (w > 0 && !out && info)
-                        info->audio_converted++;
+                    uint32_t core_sr = 0;
+                    w = emit_qt_audio_entry(in + e, en, out, *at, &core_sr);
+                    if (w > 0 && !out) {
+                        if (info)
+                            info->audio_converted++;
+                        if (core_sr > 0) {
+                            if (info)
+                                info->heaac_downgraded++;
+                            if (trak_idx >= 0 && trak_idx < AU_MP4_MAX_TRAKS)
+                                heaac_sr[trak_idx] = core_sr;
+                        }
+                    }
                 }
                 if (w > 0)
                     *at += w;
@@ -462,6 +642,49 @@ static bool rebuild_moov(const uint8_t *in, size_t start, size_t end, uint8_t *o
             }
             if (e < box_end)
                 put_bytes(out, at, in + e, box_end - e);
+        } else if (is_type(t, "mdhd") && out && trak_idx >= 0 && trak_idx < AU_MP4_MAX_TRAKS &&
+                   heaac_sr[trak_idx] > 0 && n - h >= 24) {
+            /* If HE-AAC track mdhd uses the 2x SBR output rate (e.g. 44100
+             * for a 22050 Hz AAC-LC core), halve timescale & duration so
+             * QuickTime 6's Sound Media Handler matches 1024-sample AAC-LC. */
+            size_t body_len = n - h;
+            size_t body_out = *at;
+            put_bytes(out, at, in + body_start, body_len);
+            uint8_t ver = out[body_out];
+            if (ver == 0 && body_len >= 20) {
+                uint32_t ts = rd32(out + body_out + 12);
+                uint32_t dur = rd32(out + body_out + 16);
+                if (ts == heaac_sr[trak_idx] * 2u) {
+                    wr32(out + body_out + 12, heaac_sr[trak_idx]);
+                    wr32(out + body_out + 16, dur / 2u);
+                    heaac_halved[trak_idx] = true;
+                }
+            } else if (ver == 1 && body_len >= 32) {
+                uint32_t ts = rd32(out + body_out + 20);
+                uint64_t dur = rd64(out + body_out + 24);
+                if (ts == heaac_sr[trak_idx] * 2u) {
+                    wr32(out + body_out + 20, heaac_sr[trak_idx]);
+                    uint64_t hdur = dur / 2u;
+                    wr32(out + body_out + 24, (uint32_t)(hdur >> 32));
+                    wr32(out + body_out + 28, (uint32_t)(hdur & 0xFFFFFFFFu));
+                    heaac_halved[trak_idx] = true;
+                }
+            }
+        } else if (is_type(t, "stts") && out && trak_idx >= 0 && trak_idx < AU_MP4_MAX_TRAKS &&
+                   heaac_halved[trak_idx] && n - h >= 8) {
+            size_t body_len = n - h;
+            size_t body_out = *at;
+            put_bytes(out, at, in + body_start, body_len);
+            uint32_t cnt = rd32(out + body_out + 4);
+            size_t max_entries = (body_len - 8u) / 8u;
+            if ((size_t)cnt > max_entries)
+                cnt = (uint32_t)max_entries;
+            for (uint32_t i = 0; i < cnt; i++) {
+                size_t eoff = body_out + 8u + (size_t)i * 8u + 4u;
+                uint32_t delta = rd32(out + eoff);
+                if (delta >= 2u)
+                    wr32(out + eoff, delta / 2u);
+            }
         } else {
             /* Extract visual track dimensions from tkhd if available. */
             if (!out && info && is_type(t, "tkhd") && n - h >= 84) {
@@ -504,9 +727,13 @@ uint8_t *au_mp4_build_ref_mov(const uint8_t *moov, size_t moov_len, const char *
 
     AuMp4RefInfo local_info;
     memset(&local_info, 0, sizeof local_info);
+    uint32_t heaac_sr[AU_MP4_MAX_TRAKS];
+    bool heaac_halved[AU_MP4_MAX_TRAKS];
+    memset(heaac_sr, 0, sizeof heaac_sr);
+    memset(heaac_halved, 0, sizeof heaac_halved);
 
     size_t len = 8;
-    if (!rebuild_moov(moov, h, n, NULL, &len, stream_url, url_len, &local_info))
+    if (!rebuild_moov(moov, h, n, NULL, &len, stream_url, url_len, &local_info, heaac_sr, heaac_halved))
         return NULL;
     if (len < 8 || len > (size_t)AU_MP4_MAX_MOOV + 1024u * 1024u)
         return NULL;
@@ -516,7 +743,7 @@ uint8_t *au_mp4_build_ref_mov(const uint8_t *moov, size_t moov_len, const char *
         return NULL;
 
     size_t at = 8;
-    if (!rebuild_moov(moov, h, n, out, &at, stream_url, url_len, NULL) || at != len) {
+    if (!rebuild_moov(moov, h, n, out, &at, stream_url, url_len, NULL, heaac_sr, heaac_halved) || at != len) {
         au_free(out);
         return NULL;
     }
@@ -551,10 +778,12 @@ bool au_mp4_is_video_type(const char *mime, const char *url)
         while (mime[mlen] && mime[mlen] != ';' && mime[mlen] != ' ')
             mlen++;
         if (au_ieq(mime, mlen, "video/mp4", 9) || au_ieq(mime, mlen, "video/x-m4v", 11) ||
-            au_ieq(mime, mlen, "video/quicktime", 15))
+            au_ieq(mime, mlen, "video/quicktime", 15) || au_ieq(mime, mlen, "audio/mp4", 9) ||
+            au_ieq(mime, mlen, "audio/x-m4a", 11))
             return true;
     }
-    if (url && (has_ci_suffix(url, ".mp4") || has_ci_suffix(url, ".m4v") || has_ci_suffix(url, ".mov")))
+    if (url && (has_ci_suffix(url, ".mp4") || has_ci_suffix(url, ".m4v") || has_ci_suffix(url, ".mov") ||
+                has_ci_suffix(url, ".m4a")))
         return true;
     return false;
 }
