@@ -1,6 +1,7 @@
 /* Portable MP4 box scanner and QuickTime 6 reference movie (.mov) rewriter.
  * See mp4ref.h. */
 #include "mp4ref.h"
+#include "hls.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -2079,6 +2080,8 @@ bool au_mp4_is_video_type(const char *mime, const char *url)
     }
     if (url && (has_ci_suffix(url, ".mp4") || has_ci_suffix(url, ".m4v") || has_ci_suffix(url, ".mov") ||
                 has_ci_suffix(url, ".m4a") || has_ci_suffix(url, ".webm")))
+        return true;
+    if (au_hls_is_playlist(mime, url))
         return true;
     return false;
 }

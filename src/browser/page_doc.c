@@ -33,6 +33,7 @@
 #include "../layout/selection.h"
 #include "../js/storage_call.h"
 #include "../media/mp4ref.h"
+#include "../media/hls.h"
 #include "../net/auth.h" /* au_base64_encode */
 #include "../net/dataurl.h"
 #include "../net/policy.h"
@@ -3904,11 +3905,14 @@ static void main_response(AuPage *p, const AuFetchResponse *r)
 
 static bool main_download(AuPage *p, const AuFetchResponse *r, uint32_t handoff)
 {
-    /* Streamable http:// MP4/MOV: instead of downloading the whole file,
-     * cancel the download transfer, show a standalone <video> page and
-     * start the embedded QuickTime player on it. */
-    if (p->cb.video_play && !p->source_mode && r->url && strlen(r->url) >= 7 && au_ieq(r->url, 7, "http://", 7) &&
-        au_mp4_is_video_type(r->content_type, r->url)) {
+    /* Streamable http:// MP4/MOV/M4A/WebM, or http:///https:// HLS (.m3u8):
+     * instead of downloading as a file, cancel the download transfer, show a
+     * standalone <video> page and start the embedded QuickTime player on it. */
+    bool url_http = r->url && strlen(r->url) >= 7 && au_ieq(r->url, 7, "http://", 7);
+    bool url_https = r->url && strlen(r->url) >= 8 && au_ieq(r->url, 8, "https://", 8);
+    bool is_hls = au_hls_is_playlist(r->content_type, r->url);
+    if (p->cb.video_play && !p->source_mode &&
+        ((url_http && au_mp4_is_video_type(r->content_type, r->url)) || ((url_http || url_https) && is_hls))) {
         if (p->main_fetch) {
             const AuPageFetcher *f = p->main_fetch->fetcher;
             uint32_t fid = p->main_fetch->fid;
