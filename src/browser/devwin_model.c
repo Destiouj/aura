@@ -717,9 +717,27 @@ AuDevWinResult au_devwin_ask_find(AuDevWin *dw)
 
 static void suggested_issue_title(const AuDevWin *dw, char *out, size_t cap)
 {
-    AuPage *p = cur_page(dw);
-    const char *url = p ? au_page_url(p) : NULL;
-    if (url && url[0]) {
+    const char *url = NULL;
+    char rep_url[128] = "";
+    if (dw->text.data && dw->text.len > 0) {
+        const char *m = strstr(dw->text.data, "\n  Address                ");
+        if (m) {
+            m += 26;
+            size_t k = 0;
+            while (m[k] && m[k] != '\n' && m[k] != '\r' && k + 1 < sizeof rep_url) {
+                rep_url[k] = m[k];
+                k++;
+            }
+            rep_url[k] = 0;
+            if (rep_url[0] && strcmp(rep_url, "about:blank") != 0)
+                url = rep_url;
+        }
+    }
+    if (!url) {
+        AuPage *p = cur_page(dw);
+        url = p ? au_page_url(p) : NULL;
+    }
+    if (url && url[0] && strcmp(url, "about:blank") != 0) {
         const char *h = strstr(url, "://");
         h = h ? h + 3 : url;
         size_t n = 0;

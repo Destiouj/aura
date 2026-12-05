@@ -1289,13 +1289,28 @@ uint8_t *au_ts_to_mov(const uint8_t *ts, size_t ts_len, size_t *out_len, AuTsMov
         buf_u32(&mov, 1024);
         box_end(&mov, stts);
 
-        /* stsc: 1 contiguous chunk */
+        /* Chunk AAC frames into ~1 s (48-frame) groups so Classic Mac OS 9
+         * Sound Manager buffers stay well below 64 KB. */
+        enum { kAacSpc = 48u };
+        uint32_t a_nchunks = (dm.a_count + kAacSpc - 1u) / kAacSpc;
+        uint32_t a_tail = dm.a_count - (a_nchunks - 1u) * kAacSpc;
+
         size_t stsc = box_begin(&mov, "stsc");
         buf_u32(&mov, 0);
-        buf_u32(&mov, 1);
-        buf_u32(&mov, 1);
-        buf_u32(&mov, dm.a_count);
-        buf_u32(&mov, 1);
+        if (a_nchunks <= 1u || a_tail == kAacSpc) {
+            buf_u32(&mov, 1);
+            buf_u32(&mov, 1);
+            buf_u32(&mov, a_nchunks <= 1u ? dm.a_count : kAacSpc);
+            buf_u32(&mov, 1);
+        } else {
+            buf_u32(&mov, 2);
+            buf_u32(&mov, 1);
+            buf_u32(&mov, kAacSpc);
+            buf_u32(&mov, 1);
+            buf_u32(&mov, a_nchunks);
+            buf_u32(&mov, a_tail);
+            buf_u32(&mov, 1);
+        }
         box_end(&mov, stsc);
 
         /* stsz */
@@ -1310,8 +1325,13 @@ uint8_t *au_ts_to_mov(const uint8_t *ts, size_t ts_len, size_t *out_len, AuTsMov
         /* stco */
         size_t stco = box_begin(&mov, "stco");
         buf_u32(&mov, 0);
-        buf_u32(&mov, 1);
-        buf_u32(&mov, (uint32_t)a_mdat_off);
+        buf_u32(&mov, a_nchunks);
+        uint32_t run_off = (uint32_t)a_mdat_off;
+        for (uint32_t i = 0; i < dm.a_count; i++) {
+            if ((i % kAacSpc) == 0)
+                buf_u32(&mov, run_off);
+            run_off += dm.a_sizes[i];
+        }
         box_end(&mov, stco);
 
         box_end(&mov, stbl);
