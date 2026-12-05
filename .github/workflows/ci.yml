@@ -33,6 +33,9 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 50
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           path: artifacts
@@ -50,6 +53,20 @@ jobs:
           APP="artifacts/Milla-${VERSION}.app.bin"
           OPUS_HQX="artifacts/Opus_Decoder_1.0.hqx"
           OPUS_BIN="artifacts/Opus_Decoder_1.0.bin"
+          git fetch --tags --quiet || true
+          PREV_TAG=$(git describe --tags --abbrev=0 "${SHA}^" 2>/dev/null || true)
+          if [ -n "$PREV_TAG" ]; then
+            CHANGES=$(git log "${PREV_TAG}..${SHA}" --pretty="- %s (%h)" -n 10)
+          else
+            CHANGES=$(git log "${SHA}" --pretty="- %s (%h)" -n 5)
+          fi
+          NOTES="## What's Changed
+${CHANGES}"
+          if [ -n "$PREV_TAG" ]; then
+            NOTES="${NOTES}
+
+**Full Changelog**: https://github.com/${GITHUB_REPOSITORY}/compare/${PREV_TAG}...${TAG}"
+          fi
           if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             gh release upload "$TAG" "$HQX" "$SEA" "$APP" "$OPUS_HQX" "$OPUS_BIN" --repo "$GITHUB_REPOSITORY" --clobber
           else
@@ -57,7 +74,7 @@ jobs:
               --repo "$GITHUB_REPOSITORY" \
               --target "$SHA" \
               --title "Milla ${VERSION} (${SHORT})" \
-              --generate-notes
+              --notes "$NOTES"
           fi
 
   pages:
@@ -75,6 +92,8 @@ jobs:
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 50
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           path: artifacts
@@ -123,18 +142,31 @@ jobs:
           cur_app = os.path.join("_site", "files", "app", f"Milla-{cur_ver}.app.bin")
 
           def fmt_notes(raw):
-              lines = [ln.strip() for ln in (raw or "").splitlines() if ln.strip() and not ln.strip().startswith("#")]
+              lines = []
+              for ln in (raw or "").splitlines():
+                  s = ln.strip()
+                  if not s or s.startswith("#") or s.startswith("**Full Changelog**"):
+                      continue
+                  lines.append(s)
               s = "\\n".join(lines).replace("|", "/")
               return (s[:217] + "...") if len(s) > 220 else s
 
-          cur_msg = subprocess.check_output(["git", "log", "-1", "--pretty=%s"], text=True).strip()
-          cur_notes = fmt_notes(cur_msg)
+          def git_msg(rev):
+              try:
+                  return subprocess.check_output(["git", "log", "-1", "--pretty=%s", rev],
+                                                 text=True, stderr=subprocess.DEVNULL).strip()
+              except Exception:
+                  return ""
+
+          cur_notes = fmt_notes(git_msg("HEAD"))
 
           manifest = [
               "# Milla Mac OS 9 in-app updater manifest",
-              "# version|sha|date|size|url|notes",
-              f"{cur_ver}|{cur_sha}|{cur_date}|{os.path.getsize(cur_app)}|http://os94ever.arph.org/files/app/Milla-{cur_ver}.app.bin|{cur_notes}",
+              "# version|sha|date|size|url (optional #notes|<changelog> line follows)",
+              f"{cur_ver}|{cur_sha}|{cur_date}|{os.path.getsize(cur_app)}|http://os94ever.arph.org/files/app/Milla-{cur_ver}.app.bin",
           ]
+          if cur_notes:
+              manifest.append(f"#notes|{cur_notes}")
 
           req = urllib.request.Request(
               f"https://api.github.com/repos/{repo}/releases?per_page=30",
@@ -208,10 +240,12 @@ jobs:
                       if app_ok and os.path.exists(app_dst):
                           msha = re.search(r"\(([0-9a-f]{7})\)", title)
                           sha7 = msha.group(1) if msha else tag
-                          rnotes = fmt_notes(rel.get("body") or title)
+                          rnotes = fmt_notes(rel.get("body") or "") or fmt_notes(git_msg(sha7)) or fmt_notes(title)
                           manifest.append(
-                              f"{ver_str}|{sha7}|{date}|{os.path.getsize(app_dst)}|http://os94ever.arph.org/files/app/{app_name}|{rnotes}"
+                              f"{ver_str}|{sha7}|{date}|{os.path.getsize(app_dst)}|http://os94ever.arph.org/files/app/{app_name}"
                           )
+                          if rnotes:
+                              manifest.append(f"#notes|{rnotes}")
                   mirrored += 1
               else:
                   rel_url = rel.get("html_url") or f"https://github.com/{repo}/releases/tag/{tag}"

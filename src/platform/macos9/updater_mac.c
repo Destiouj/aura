@@ -221,44 +221,58 @@ static void decode_notes(const char *src, char *dst, size_t cap)
 static void parse_manifest(const char *text, size_t len)
 {
     g_up.nbuilds = 0;
+    bool last_added = false;
     size_t pos = 0;
-    while (pos < len && g_up.nbuilds < UPDATER_MAX_BUILDS) {
+    while (pos < len) {
         size_t eol = pos;
         while (eol < len && text[eol] != '\n' && text[eol] != '\r')
             eol++;
         size_t llen = eol - pos;
-        if (llen > 0 && text[pos] != '#') {
-            char line[640];
-            if (llen >= sizeof line)
-                llen = sizeof(line) - 1;
-            memcpy(line, text + pos, llen);
-            line[llen] = 0;
+        if (llen > 7 && memcmp(text + pos, "#notes|", 7) == 0 && last_added && g_up.nbuilds > 0) {
+            char nline[512];
+            size_t nlen = llen - 7;
+            if (nlen >= sizeof nline)
+                nlen = sizeof(nline) - 1;
+            memcpy(nline, text + pos + 7, nlen);
+            nline[nlen] = 0;
+            UpBuild *prev = &g_up.builds[g_up.nbuilds - 1];
+            decode_notes(nline, prev->notes, sizeof prev->notes);
+        } else if (llen > 0 && text[pos] != '#') {
+            last_added = false;
+            if (g_up.nbuilds < UPDATER_MAX_BUILDS) {
+                char line[640];
+                if (llen >= sizeof line)
+                    llen = sizeof(line) - 1;
+                memcpy(line, text + pos, llen);
+                line[llen] = 0;
 
-            char *p1 = strchr(line, '|');
-            char *p2 = p1 ? strchr(p1 + 1, '|') : NULL;
-            char *p3 = p2 ? strchr(p2 + 1, '|') : NULL;
-            char *p4 = p3 ? strchr(p3 + 1, '|') : NULL;
-            if (p1 && p2 && p3 && p4) {
-                char *p5 = strchr(p4 + 1, '|');
-                *p1 = *p2 = *p3 = *p4 = 0;
-                if (p5)
-                    *p5 = 0;
-                const char *ver = line;
-                const char *sha = p1 + 1;
-                const char *date = p2 + 1;
-                const char *szs = p3 + 1;
-                const char *url = p4 + 1;
-                const char *notes = p5 ? (p5 + 1) : "";
-                if (ver[0] && url[0]) {
-                    UpBuild *b = &g_up.builds[g_up.nbuilds++];
-                    memset(b, 0, sizeof *b);
-                    snprintf(b->version, sizeof b->version, "%s", ver);
-                    snprintf(b->sha, sizeof b->sha, "%s", sha);
-                    snprintf(b->date, sizeof b->date, "%s", date);
-                    b->size = (uint32_t)strtoul(szs, NULL, 10);
-                    snprintf(b->url, sizeof b->url, "%s", url);
-                    if (notes[0])
-                        decode_notes(notes, b->notes, sizeof b->notes);
+                char *p1 = strchr(line, '|');
+                char *p2 = p1 ? strchr(p1 + 1, '|') : NULL;
+                char *p3 = p2 ? strchr(p2 + 1, '|') : NULL;
+                char *p4 = p3 ? strchr(p3 + 1, '|') : NULL;
+                if (p1 && p2 && p3 && p4) {
+                    char *p5 = strchr(p4 + 1, '|');
+                    *p1 = *p2 = *p3 = *p4 = 0;
+                    if (p5)
+                        *p5 = 0;
+                    const char *ver = line;
+                    const char *sha = p1 + 1;
+                    const char *date = p2 + 1;
+                    const char *szs = p3 + 1;
+                    const char *url = p4 + 1;
+                    const char *notes = p5 ? (p5 + 1) : "";
+                    if (ver[0] && url[0]) {
+                        UpBuild *b = &g_up.builds[g_up.nbuilds++];
+                        memset(b, 0, sizeof *b);
+                        snprintf(b->version, sizeof b->version, "%s", ver);
+                        snprintf(b->sha, sizeof b->sha, "%s", sha);
+                        snprintf(b->date, sizeof b->date, "%s", date);
+                        b->size = (uint32_t)strtoul(szs, NULL, 10);
+                        snprintf(b->url, sizeof b->url, "%s", url);
+                        if (notes[0])
+                            decode_notes(notes, b->notes, sizeof b->notes);
+                        last_added = true;
+                    }
                 }
             }
         }
