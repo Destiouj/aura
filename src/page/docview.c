@@ -1267,8 +1267,6 @@ DV_ENTRY_VOID(resource_data, (AuDocView * dv, uint32_t id, const void *data, siz
     au_buf_append(&r->data, data, len);
 }
 
-static void maybe_autoplay_media(AuDocView *dv);
-
 static void maybe_finished(AuDocView *dv)
 {
     if (!au_docview_loading(dv) && !dv->finished_reported) {
@@ -1283,7 +1281,6 @@ static void maybe_finished(AuDocView *dv)
         }
         if (dv->cb.load_finished)
             dv->cb.load_finished(dv->cb.ctx, dv);
-        maybe_autoplay_media(dv);
     }
 }
 
@@ -2490,25 +2487,12 @@ static char *link_url(AuDocView *dv, AuElement *link)
 
 /* Resolves the playable URL of a <video> element from its src attribute or
  * child <source> elements (preferring MP4 / QuickTime sources). */
-static const char *container_media_attr(AuElement *el)
-{
-    if (!el)
-        return NULL;
-    static const char *const kAttrs[] = {"data-video-url", "data-hls-url", "data-stream-url", "data-mp4-url"};
-    for (size_t i = 0; i < sizeof(kAttrs) / sizeof(kAttrs[0]); i++) {
-        const char *v = attr(el, kAttrs[i]);
-        if (v && *v && au_mp4_is_video_type(NULL, v))
-            return v;
-    }
-    return NULL;
-}
-
 static char *video_element_url(AuDocView *dv, AuElement *video)
 {
     if (!video)
         return NULL;
     const char *src = attr(video, "src");
-    if (src && *src && !au_ieq(src, strlen(src) < 5 ? strlen(src) : 5, "blob:", 5))
+    if (src && *src)
         return au_url_resolve_dup(dv->base, src);
     const char *fallback = NULL;
     for (AuNode *c = video->node.first_child; c; c = c->next) {
@@ -2516,7 +2500,7 @@ static char *video_element_url(AuDocView *dv, AuElement *video)
             continue;
         AuElement *se = au_as_element(c);
         const char *ss = attr(se, "src");
-        if (!ss || !*ss || au_ieq(ss, strlen(ss) < 5 ? strlen(ss) : 5, "blob:", 5))
+        if (!ss || !*ss)
             continue;
         const char *st = attr(se, "type");
         if (au_mp4_is_video_type(st, ss))
@@ -2526,114 +2510,47 @@ static char *video_element_url(AuDocView *dv, AuElement *video)
     }
     if (fallback)
         return au_url_resolve_dup(dv->base, fallback);
+    /* Fallback: players like Bitmovin/Brightcove/BFMTV often annotate a wrapper
+     * element with data-video-url="..." pointing at the HLS .m3u8 stream. */
     for (AuNode *p = &video->node; p; p = p->parent) {
         AuElement *pe = au_as_element(p);
-        const char *du = container_media_attr(pe);
-        if (du)
+        if (!pe)
+            continue;
+        const char *du = attr(pe, "data-video-url");
+        if (!du || !*du)
+            du = attr(pe, "data-hls-url");
+        if (du && *du && au_mp4_is_video_type(NULL, du))
             return au_url_resolve_dup(dv->base, du);
     }
     return NULL;
 }
 
-static char *element_playable_url(AuDocView *dv, AuElement *el)
+static AuElement *find_video_ancestor(AuNode *n)
 {
-    if (!el)
-        return NULL;
-    if (au_is_html_element(&el->node, AU_ATOM_video))
-        return video_element_url(dv, el);
-    const char *du = container_media_attr(el);
-    return du ? au_url_resolve_dup(dv->base, du) : NULL;
-}
-
-static bool element_box_or_ancestor(AuDocView *dv, AuElement *el, AuIRect *out_top)
-{
-    for (AuNode *n = &el->node; n; n = n->parent) {
-        AuElement *pe = au_as_element(n);
-        if (!pe)
-            continue;
-        AuRect r;
-        if (au_layout_element_rect(dv->layout, pe, &r) && r.w >= 48 && r.h >= 27) {
-            AuIRect dr = {au_f2px(r.x), au_f2px(r.y), au_f2px(r.x + r.w), au_f2px(r.y + r.h)};
-            *out_top = au_docview_rect_to_top(dv, dr);
-            return true;
-        }
-    }
-    return false;
-}
-
-/* Finds a playable <video> or [data-video-url] player container at the click,
- * skipping empty Google IMA ad <video> overlays that lack a stream URL. */
-static char *find_playable_media_at(AuDocView *dv, AuNode *hit, int x, int y, AuIRect *out_top)
-{
-    if (!dv || !dv->doc || !dv->layout)
-        return NULL;
-    for (AuNode *p = hit; p; p = p->parent) {
-        AuElement *el = au_as_element(p);
-        if (!el)
-            continue;
-        char *u = element_playable_url(dv, el);
-        if (u && u[0] && element_box_or_ancestor(dv, el, out_top))
-            return u;
-        au_free(u);
-    }
-    for (AuNode *cur = au_node_next(&dv->doc->node, &dv->doc->node); cur;
-         cur = au_node_next(cur, &dv->doc->node)) {
-        AuElement *el = au_as_element(cur);
-        if (!el)
-            continue;
-        if (!au_is_html_element(cur, AU_ATOM_video) && !container_media_attr(el))
-            continue;
-        AuRect b;
-        if (!au_layout_element_rect(dv->layout, el, &b) || b.w < 48 || b.h < 27)
-            continue;
-        int x0 = au_f2px(b.x), y0 = au_f2px(b.y);
-        int x1 = au_f2px(b.x + b.w), y1 = au_f2px(b.y + b.h);
-        if (x < x0 || x >= x1 || y < y0 || y >= y1)
-            continue;
-        char *u = element_playable_url(dv, el);
-        if (u && u[0]) {
-            AuIRect dr = {x0, y0, x1, y1};
-            *out_top = au_docview_rect_to_top(dv, dr);
-            return u;
-        }
-        au_free(u);
-    }
+    for (AuNode *p = n; p; p = p->parent)
+        if (au_is_html_element(p, AU_ATOM_video))
+            return au_as_element(p);
     return NULL;
 }
 
-static void maybe_autoplay_media(AuDocView *dv)
+static AuElement *find_video_at_point(AuDocView *dv, int x, int y)
 {
-    if (!dv || !dv->doc)
-        return;
-    AuDocView *top = au_dv_top(dv);
-    if (!top || !top->cb.video_play)
-        return;
-    au_docview_update(dv);
-    if (!dv->layout)
-        return;
+    if (!dv || !dv->doc || !dv->layout)
+        return NULL;
     for (AuNode *cur = au_node_next(&dv->doc->node, &dv->doc->node); cur;
          cur = au_node_next(cur, &dv->doc->node)) {
-        AuElement *el = au_as_element(cur);
-        if (!el)
+        if (!au_is_html_element(cur, AU_ATOM_video))
             continue;
-        bool want = false;
-        if (au_is_html_element(cur, AU_ATOM_video)) {
-            want = (attr(el, "autoplay") != NULL);
-        } else if (container_media_attr(el)) {
-            const char *ap = attr(el, "data-autoplay");
-            want = (ap && (au_ieq(ap, strlen(ap), "true", 4) || strcmp(ap, "1") == 0));
-        }
-        if (!want)
+        AuElement *ve = au_as_element(cur);
+        AuRect b;
+        if (!au_layout_element_rect(dv->layout, ve, &b))
             continue;
-        char *u = element_playable_url(dv, el);
-        AuIRect dr;
-        if (u && u[0] && element_box_or_ancestor(dv, el, &dr)) {
-            top->cb.video_play(top->cb.ctx, top, u, dr);
-            au_free(u);
-            return;
-        }
-        au_free(u);
+        int x0 = au_f2px(b.x), y0 = au_f2px(b.y);
+        int x1 = au_f2px(b.x + b.w), y1 = au_f2px(b.y + b.h);
+        if (x >= x0 && x < x1 && y >= y0 && y < y1)
+            return ve;
     }
+    return NULL;
 }
 
 void au_dv_media_play(AuDocView *dv, AuElement *el, const char *url)
@@ -2912,15 +2829,22 @@ DV_ENTRY(bool, mouse, (AuDocView * dv, const AuEvent *ev), (dv, ev))
             au_free(url);
             used = true;
         } else {
+            AuElement *vid = find_video_ancestor(r.node);
+            if (!vid)
+                vid = find_video_at_point(dv, ev->x, ev->y);
             AuDocView *top = au_dv_top(dv);
-            if (top && top->cb.video_play) {
-                AuIRect dr;
-                char *vurl = find_playable_media_at(dv, r.node, ev->x, ev->y, &dr);
-                if (vurl && vurl[0]) {
-                    top->cb.video_play(top->cb.ctx, top, vurl, dr);
-                    used = true;
+            if (vid && top->cb.video_play) {
+                AuRect b;
+                if (au_layout_element_rect(dv->layout, vid, &b)) {
+                    char *vurl = video_element_url(dv, vid);
+                    if (vurl && vurl[0]) {
+                        AuIRect dr = {au_f2px(b.x), au_f2px(b.y), au_f2px(b.x + b.w), au_f2px(b.y + b.h)};
+                        dr = au_docview_rect_to_top(dv, dr);
+                        top->cb.video_play(top->cb.ctx, top, vurl, dr);
+                        used = true;
+                    }
+                    au_free(vurl);
                 }
-                au_free(vurl);
             }
         }
         break;
