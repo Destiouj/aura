@@ -1104,126 +1104,18 @@ function Audio(src) { const e = doc.createElement('audio'); e.setAttribute('prel
 Audio.prototype = HTMLAudioElement.prototype;
 defGlobal('Audio', Audio);
 
-function resolveMediaPlayable(src) {
-    if (!src) return '';
-    if (src.startsWith('blob:') && typeof blobUrls !== 'undefined') {
-        const b = blobUrls.get(src);
-        if (b && b._b) {
-            try {
-                const txt = new TextDecoder('utf-8').decode(b._b);
-                if (txt.trimStart().startsWith('#EXTM3U')) {
-                    /* If a player (e.g. Bitmovin VOD) nested blob: variant URLs inside the
-                     * master playlist, unwrap the first nested blob: media playlist too. */
-                    const lines = txt.split(/\r?\n/);
-                    for (const ln of lines) {
-                        const t = ln.trim();
-                        if (t.startsWith('blob:')) {
-                            const nb = blobUrls.get(t);
-                            if (nb && nb._b) {
-                                const ntxt = new TextDecoder('utf-8').decode(nb._b);
-                                if (ntxt.trimStart().startsWith('#EXTM3U'))
-                                    return ntxt;
-                            }
-                        }
-                    }
-                    return txt;
-                }
-            } catch (_) {}
-        }
-        return '';
-    }
-    if (src.startsWith('data:')) {
-        const comma = src.indexOf(',');
-        if (comma > 5 && /mpegurl/i.test(src.slice(5, comma))) {
-            try {
-                const meta = src.slice(5, comma);
-                const payload = src.slice(comma + 1);
-                const txt = /;base64/i.test(meta) ? atob(payload) : decodeURIComponent(payload);
-                if (txt.trimStart().startsWith('#EXTM3U'))
-                    return txt;
-            } catch (_) {}
-        }
-        return '';
-    }
-    return src;
-}
-
 defProps(HTMLMediaElement.prototype, {
-    get src() {
-        const v = this.getAttribute('src');
-        return v ? resolveUrl(v) : '';
-    },
-    set src(v) {
-        const s = v == null ? '' : str(v);
-        this.setAttribute('src', s);
-        if (s) {
-            const self = this;
-            queueMicrotask(() => {
-                try {
-                    self.dispatchEvent(new Event('loadstart'));
-                    self.dispatchEvent(new Event('loadedmetadata'));
-                    self.dispatchEvent(new Event('canplay'));
-                    self.dispatchEvent(new Event('canplaythrough'));
-                    if (self.autoplay && N.mediaPlay) {
-                        const p = resolveMediaPlayable(self.currentSrc);
-                        if (p) N.mediaPlay(self, p);
-                    }
-                } catch (_) {}
-            });
-        }
-    },
-    play() {
-        const src = this.currentSrc;
-        if (!src)
-            return Promise.reject(domErr('No media source available', 'NotSupportedError'));
-        this._auPaused = false;
-        if (N.mediaPlay) {
-            const p = resolveMediaPlayable(src);
-            if (p) N.mediaPlay(this, p);
-        }
-        const self = this;
-        queueMicrotask(() => {
-            try {
-                self.dispatchEvent(new Event('loadstart'));
-                self.dispatchEvent(new Event('loadedmetadata'));
-                self.dispatchEvent(new Event('canplay'));
-                self.dispatchEvent(new Event('play'));
-                self.dispatchEvent(new Event('playing'));
-            } catch (_) {}
-        });
-        return Promise.resolve();
-    },
-    pause() { this._auPaused = true; },
-    load() {
-        const src = this.currentSrc;
-        if (!src) return;
-        const self = this;
-        queueMicrotask(() => {
-            try {
-                self.dispatchEvent(new Event('loadstart'));
-                self.dispatchEvent(new Event('loadedmetadata'));
-                self.dispatchEvent(new Event('canplay'));
-                self.dispatchEvent(new Event('canplaythrough'));
-                if (self.autoplay && N.mediaPlay) {
-                    const p = resolveMediaPlayable(self.currentSrc);
-                    if (p) N.mediaPlay(self, p);
-                }
-            } catch (_) {}
-        });
-    },
+    play() { return Promise.reject(domErr('Media playback is not supported', 'NotSupportedError')); },
+    pause() {},
+    load() {},
     canPlayType(type) {
         const s = String(type || '').toLowerCase().trim();
         const mime = s.split(';')[0].trim();
-        if (mime === 'video/mp4' || mime === 'video/x-m4v' || mime === 'video/quicktime' ||
-            mime === 'audio/mp4' || mime === 'audio/x-m4a' || mime === 'audio/aac' ||
-            mime === 'audio/webm' || mime === 'video/webm')
+        if (mime === 'video/mp4' || mime === 'video/x-m4v' || mime === 'video/quicktime')
             return s.indexOf('codecs=') >= 0 ? 'probably' : 'maybe';
-        if (mime === 'application/vnd.apple.mpegurl' || mime === 'application/x-mpegurl' ||
-            mime === 'audio/mpegurl' || mime === 'audio/x-mpegurl')
-            return 'maybe';
         return '';
     },
-    get paused() { return this._auPaused !== false; },
+    get paused() { return true; },
     get ended() { return false; },
     get currentTime() { return 0; },
     set currentTime(v) {},
@@ -1232,14 +1124,10 @@ defProps(HTMLMediaElement.prototype, {
     set volume(v) {},
     get muted() { return false; },
     set muted(v) {},
-    get readyState() { return this.currentSrc ? 4 : 0; },
-    get networkState() { return this.currentSrc ? 1 : 3; },
+    get readyState() { return 0; },
+    get networkState() { return 3; },
     get error() { return null; },
-    get currentSrc() {
-        if (this.src) return this.src;
-        const s = this.querySelector && this.querySelector('source[src]');
-        return s ? (s.src || s.getAttribute('src') || '') : '';
-    },
+    get currentSrc() { return ''; },
     get playbackRate() { return 1; },
     set playbackRate(v) {},
     get defaultPlaybackRate() { return 1; },

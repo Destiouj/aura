@@ -290,8 +290,6 @@ typedef struct AuJsHooks {
     int (*storage)(void *ctx, struct AuJsStorageCall *c);
     /* Focus moved to el (NULL: the body). */
     void (*focus_changed)(void *ctx, AuElement *el);
-    /* HTMLMediaElement.play() called on el with a non-empty URL. Optional. */
-    void (*media_play)(void *ctx, AuElement *el, const char *url);
     /* A form is to be submitted (form.submit(), or requestSubmit and
      * activation after the submit event was not cancelled and validation
      * passed): the embedder builds the entry list and navigates. */
