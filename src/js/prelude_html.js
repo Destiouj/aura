@@ -1104,6 +1104,50 @@ function Audio(src) { const e = doc.createElement('audio'); e.setAttribute('prel
 Audio.prototype = HTMLAudioElement.prototype;
 defGlobal('Audio', Audio);
 
+function resolveMediaPlayable(src) {
+    if (!src) return '';
+    if (src.startsWith('blob:') && typeof blobUrls !== 'undefined') {
+        const b = blobUrls.get(src);
+        if (b && b._b) {
+            try {
+                const txt = new TextDecoder('utf-8').decode(b._b);
+                if (txt.trimStart().startsWith('#EXTM3U')) {
+                    /* If a player (e.g. Bitmovin VOD) nested blob: variant URLs inside the
+                     * master playlist, unwrap the first nested blob: media playlist too. */
+                    const lines = txt.split(/\r?\n/);
+                    for (const ln of lines) {
+                        const t = ln.trim();
+                        if (t.startsWith('blob:')) {
+                            const nb = blobUrls.get(t);
+                            if (nb && nb._b) {
+                                const ntxt = new TextDecoder('utf-8').decode(nb._b);
+                                if (ntxt.trimStart().startsWith('#EXTM3U'))
+                                    return ntxt;
+                            }
+                        }
+                    }
+                    return txt;
+                }
+            } catch (_) {}
+        }
+        return '';
+    }
+    if (src.startsWith('data:')) {
+        const comma = src.indexOf(',');
+        if (comma > 5 && /mpegurl/i.test(src.slice(5, comma))) {
+            try {
+                const meta = src.slice(5, comma);
+                const payload = src.slice(comma + 1);
+                const txt = /;base64/i.test(meta) ? atob(payload) : decodeURIComponent(payload);
+                if (txt.trimStart().startsWith('#EXTM3U'))
+                    return txt;
+            } catch (_) {}
+        }
+        return '';
+    }
+    return src;
+}
+
 defProps(HTMLMediaElement.prototype, {
     get src() {
         const v = this.getAttribute('src');
@@ -1120,8 +1164,10 @@ defProps(HTMLMediaElement.prototype, {
                     self.dispatchEvent(new Event('loadedmetadata'));
                     self.dispatchEvent(new Event('canplay'));
                     self.dispatchEvent(new Event('canplaythrough'));
-                    if (self.autoplay && self.currentSrc && N.mediaPlay)
-                        N.mediaPlay(self, self.currentSrc);
+                    if (self.autoplay && N.mediaPlay) {
+                        const p = resolveMediaPlayable(self.currentSrc);
+                        if (p) N.mediaPlay(self, p);
+                    }
                 } catch (_) {}
             });
         }
@@ -1131,8 +1177,10 @@ defProps(HTMLMediaElement.prototype, {
         if (!src)
             return Promise.reject(domErr('No media source available', 'NotSupportedError'));
         this._auPaused = false;
-        if (N.mediaPlay)
-            N.mediaPlay(this, src);
+        if (N.mediaPlay) {
+            const p = resolveMediaPlayable(src);
+            if (p) N.mediaPlay(this, p);
+        }
         const self = this;
         queueMicrotask(() => {
             try {
@@ -1156,8 +1204,10 @@ defProps(HTMLMediaElement.prototype, {
                 self.dispatchEvent(new Event('loadedmetadata'));
                 self.dispatchEvent(new Event('canplay'));
                 self.dispatchEvent(new Event('canplaythrough'));
-                if (self.autoplay && N.mediaPlay)
-                    N.mediaPlay(self, src);
+                if (self.autoplay && N.mediaPlay) {
+                    const p = resolveMediaPlayable(self.currentSrc);
+                    if (p) N.mediaPlay(self, p);
+                }
             } catch (_) {}
         });
     },

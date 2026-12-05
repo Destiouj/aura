@@ -1215,6 +1215,8 @@ static void hls_maybe_fetch_next(MacQtPlayer *q)
 static void hls_handle_pl_done(MacQtPlayer *q)
 {
     const char *base = (q->hls_xfer_final_url && q->hls_xfer_final_url[0]) ? q->hls_xfer_final_url : q->url;
+    if (base && !is_http_or_https_url(base))
+        base = NULL;
     AuHlsPlaylist pl;
     bool ok = au_hls_parse_playlist(q->hls_buf.data ? q->hls_buf.data : "", q->hls_buf.len, base, &pl);
     au_buf_free(&q->hls_buf);
@@ -1243,7 +1245,7 @@ static void hls_handle_pl_done(MacQtPlayer *q)
     }
 
     au_free(q->hls_media_url);
-    q->hls_media_url = au_strndup(base, strlen(base));
+    q->hls_media_url = base ? au_strndup(base, strlen(base)) : NULL;
     q->hls_is_vod = pl.is_vod;
     q->hls_target_dur_s = pl.target_dur_s ? pl.target_dur_s : 6;
     au_hls_playlist_free(&q->hls_pl);
@@ -1456,9 +1458,10 @@ bool mac_qt_play(MacQtPlayer *q, const char *url, AuIRect doc_rect, AuIRect page
         set_error(q, "QuickTime is not installed on this Mac");
         return false;
     }
-    bool is_hls = au_hls_is_playlist(NULL, url);
+    bool inline_hls = (strncmp(url, "#EXTM3U", 7) == 0);
+    bool is_hls = inline_hls || au_hls_is_playlist(NULL, url);
     if (is_hls) {
-        if (!is_http_or_https_url(url)) {
+        if (!inline_hls && !is_http_or_https_url(url)) {
             set_error(q, "HLS streaming requires an http:// or https:// URL");
             return false;
         }
@@ -1468,8 +1471,16 @@ bool mac_qt_play(MacQtPlayer *q, const char *url, AuIRect doc_rect, AuIRect page
         q->hls_target_dur_s = 6;
         q->state = QT_FETCHING;
         set_counted(q, true);
-        set_status(q, "Loading HLS playlist...");
-        hls_start_fetch(q, q->url, true);
+        if (inline_hls) {
+            au_buf_free(&q->hls_buf);
+            au_buf_init(&q->hls_buf);
+            au_buf_append(&q->hls_buf, url, strlen(url));
+            q->hls_pending_pl_done = true;
+            set_status(q, "Selecting Mac OS 9 HLS stream...");
+        } else {
+            set_status(q, "Loading HLS playlist...");
+            hls_start_fetch(q, q->url, true);
+        }
         return true;
     }
     if (!is_http_url(url)) {

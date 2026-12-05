@@ -2492,7 +2492,7 @@ static char *video_element_url(AuDocView *dv, AuElement *video)
     if (!video)
         return NULL;
     const char *src = attr(video, "src");
-    if (src && *src)
+    if (src && *src && !au_ieq(src, strlen(src) < 5 ? strlen(src) : 5, "blob:", 5))
         return au_url_resolve_dup(dv->base, src);
     const char *fallback = NULL;
     for (AuNode *c = video->node.first_child; c; c = c->next) {
@@ -2500,7 +2500,7 @@ static char *video_element_url(AuDocView *dv, AuElement *video)
             continue;
         AuElement *se = au_as_element(c);
         const char *ss = attr(se, "src");
-        if (!ss || !*ss)
+        if (!ss || !*ss || au_ieq(ss, strlen(ss) < 5 ? strlen(ss) : 5, "blob:", 5))
             continue;
         const char *st = attr(se, "type");
         if (au_mp4_is_video_type(st, ss))
@@ -2510,8 +2510,8 @@ static char *video_element_url(AuDocView *dv, AuElement *video)
     }
     if (fallback)
         return au_url_resolve_dup(dv->base, fallback);
-    /* Fallback: players like Bitmovin/Brightcove/BFMTV often annotate a wrapper
-     * element with data-video-url="..." pointing at the HLS .m3u8 stream. */
+    /* Fallback: players like Bitmovin/Brightcove/BFMTV wrap the stream in a
+     * blob: <source> while keeping the real .m3u8 URL in data-video-url="...". */
     for (AuNode *p = &video->node; p; p = p->parent) {
         AuElement *pe = au_as_element(p);
         if (!pe)
@@ -2560,12 +2560,18 @@ void au_dv_media_play(AuDocView *dv, AuElement *el, const char *url)
     AuDocView *top = au_dv_top(dv);
     if (!top || !top->cb.video_play)
         return;
-    char *vurl = au_url_resolve_dup(dv->base, url);
-    if (!vurl || !vurl[0]) {
-        au_free(vurl);
-        return;
+    bool inline_hls = (strncmp(url, "#EXTM3U", 7) == 0);
+    char *vurl = NULL;
+    if (inline_hls) {
+        vurl = au_strndup(url, strlen(url));
+    } else {
+        vurl = au_url_resolve_dup(dv->base, url);
+        if (!vurl || !vurl[0] || !au_mp4_is_video_type(NULL, vurl)) {
+            au_free(vurl);
+            vurl = video_element_url(dv, el);
+        }
     }
-    if (!au_mp4_is_video_type(NULL, vurl)) {
+    if (!vurl || !vurl[0]) {
         au_free(vurl);
         return;
     }
