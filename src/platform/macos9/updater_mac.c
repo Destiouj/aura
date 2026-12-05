@@ -19,6 +19,7 @@ typedef struct UpBuild {
     char date[16];
     uint32_t size;
     char url[256];
+    char notes[256];
 } UpBuild;
 
 typedef enum {
@@ -201,7 +202,21 @@ static void cancel_active_transfer(void)
     g_up.pending_fail = false;
 }
 
-/* ---- Manifest parser (version|sha|date|size|url per line) ---- */
+/* ---- Manifest parser (version|sha|date|size|url[|notes] per line) ---- */
+
+static void decode_notes(const char *src, char *dst, size_t cap)
+{
+    size_t i = 0;
+    while (*src && i + 1 < cap) {
+        if (src[0] == '\\' && src[1] == 'n') {
+            dst[i++] = '\r';
+            src += 2;
+        } else {
+            dst[i++] = *src++;
+        }
+    }
+    dst[i] = 0;
+}
 
 static void parse_manifest(const char *text, size_t len)
 {
@@ -213,7 +228,7 @@ static void parse_manifest(const char *text, size_t len)
             eol++;
         size_t llen = eol - pos;
         if (llen > 0 && text[pos] != '#') {
-            char line[384];
+            char line[640];
             if (llen >= sizeof line)
                 llen = sizeof(line) - 1;
             memcpy(line, text + pos, llen);
@@ -224,12 +239,16 @@ static void parse_manifest(const char *text, size_t len)
             char *p3 = p2 ? strchr(p2 + 1, '|') : NULL;
             char *p4 = p3 ? strchr(p3 + 1, '|') : NULL;
             if (p1 && p2 && p3 && p4) {
+                char *p5 = strchr(p4 + 1, '|');
                 *p1 = *p2 = *p3 = *p4 = 0;
+                if (p5)
+                    *p5 = 0;
                 const char *ver = line;
                 const char *sha = p1 + 1;
                 const char *date = p2 + 1;
                 const char *szs = p3 + 1;
                 const char *url = p4 + 1;
+                const char *notes = p5 ? (p5 + 1) : "";
                 if (ver[0] && url[0]) {
                     UpBuild *b = &g_up.builds[g_up.nbuilds++];
                     memset(b, 0, sizeof *b);
@@ -238,6 +257,8 @@ static void parse_manifest(const char *text, size_t len)
                     snprintf(b->date, sizeof b->date, "%s", date);
                     b->size = (uint32_t)strtoul(szs, NULL, 10);
                     snprintf(b->url, sizeof b->url, "%s", url);
+                    if (notes[0])
+                        decode_notes(notes, b->notes, sizeof b->notes);
                 }
             }
         }
@@ -771,9 +792,10 @@ void mac_updater_idle(void)
             snprintf(line, sizeof line,
                      "Milla %s is available (you have %s). Download the app binary (%lu KB) and restart Milla?",
                      g_up.builds[0].version, AU_VERSION, kb);
-            Str255 p;
+            Str255 p, pNotes;
             mac_pstr(line, p);
-            ParamText(p, (ConstStringPtr) "\p", (ConstStringPtr) "\p", (ConstStringPtr) "\p");
+            mac_pstr(g_up.builds[0].notes[0] ? g_up.builds[0].notes : "No release notes available.", pNotes);
+            ParamText(p, pNotes, (ConstStringPtr) "\p", (ConstStringPtr) "\p");
             InitCursor();
             if (CautionAlert(138, NULL) == 1)
                 start_install_build(0);
@@ -972,9 +994,10 @@ bool prefs_updater_click(ControlHandle c)
         char line[220];
         unsigned long kb = b->size ? (unsigned long)(b->size / 1024u) : 4400ul;
         snprintf(line, sizeof line, "%s Milla %s (%lu KB app binary) and restart Milla now?", verb, b->version, kb);
-        Str255 p;
+        Str255 p, pNotes;
         mac_pstr(line, p);
-        ParamText(p, (ConstStringPtr) "\p", (ConstStringPtr) "\p", (ConstStringPtr) "\p");
+        mac_pstr(b->notes[0] ? b->notes : "No release notes available.", pNotes);
+        ParamText(p, pNotes, (ConstStringPtr) "\p", (ConstStringPtr) "\p");
         InitCursor();
         if (CautionAlert(138, NULL) == 1) {
             start_install_build(idx);

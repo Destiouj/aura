@@ -122,10 +122,18 @@ jobs:
           cur_date = datetime.datetime.utcnow().strftime("%Y-%m-%d")
           cur_app = os.path.join("_site", "files", "app", f"Milla-{cur_ver}.app.bin")
 
+          def fmt_notes(raw):
+              lines = [ln.strip() for ln in (raw or "").splitlines() if ln.strip() and not ln.strip().startswith("#")]
+              s = "\\n".join(lines).replace("|", "/")
+              return (s[:217] + "...") if len(s) > 220 else s
+
+          cur_msg = subprocess.check_output(["git", "log", "-1", "--pretty=%s"], text=True).strip()
+          cur_notes = fmt_notes(cur_msg)
+
           manifest = [
               "# Milla Mac OS 9 in-app updater manifest",
-              "# version|sha|date|size|url",
-              f"{cur_ver}|{cur_sha}|{cur_date}|{os.path.getsize(cur_app)}|http://os94ever.arph.org/files/app/Milla-{cur_ver}.app.bin",
+              "# version|sha|date|size|url|notes",
+              f"{cur_ver}|{cur_sha}|{cur_date}|{os.path.getsize(cur_app)}|http://os94ever.arph.org/files/app/Milla-{cur_ver}.app.bin|{cur_notes}",
           ]
 
           req = urllib.request.Request(
@@ -200,8 +208,9 @@ jobs:
                       if app_ok and os.path.exists(app_dst):
                           msha = re.search(r"\(([0-9a-f]{7})\)", title)
                           sha7 = msha.group(1) if msha else tag
+                          rnotes = fmt_notes(rel.get("body") or title)
                           manifest.append(
-                              f"{ver_str}|{sha7}|{date}|{os.path.getsize(app_dst)}|http://os94ever.arph.org/files/app/{app_name}"
+                              f"{ver_str}|{sha7}|{date}|{os.path.getsize(app_dst)}|http://os94ever.arph.org/files/app/{app_name}|{rnotes}"
                           )
                   mirrored += 1
               else:

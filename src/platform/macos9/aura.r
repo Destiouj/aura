@@ -184,9 +184,9 @@ resource 'DITL' (137) {
 	}
 };
 
-/* 138: Milla in-app updater / build switch confirmation; ^0 is the prompt. */
+/* 138: Milla in-app updater / build switch confirmation; ^0 is the prompt, ^1 is changelog. */
 resource 'ALRT' (138) {
-	{0, 0, 134, 420}, 138,
+	{0, 0, 196, 460}, 138,
 	{
 		OK, visible, sound1;
 		OK, visible, sound1;
@@ -198,9 +198,10 @@ resource 'ALRT' (138) {
 
 resource 'DITL' (138) {
 	{
-		{100, 276, 120, 406}, Button { enabled, "Install & Restart" };
-		{100, 180, 120, 264}, Button { enabled, "Later" };
-		{12, 70, 92, 406}, StaticText { disabled, "^0" }
+		{162, 316, 182, 446}, Button { enabled, "Install & Restart" };
+		{162, 220, 182, 304}, Button { enabled, "Later" };
+		{12, 70, 52, 446}, StaticText { disabled, "^0" };
+		{58, 70, 152, 446}, StaticText { disabled, "^1" }
 	}
 };
 
