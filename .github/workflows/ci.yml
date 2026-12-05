@@ -60,12 +60,9 @@ jobs:
           else
             CHANGES=$(git log "${SHA}" --pretty="- %s (%h)" -n 5)
           fi
-          NOTES="## What's Changed
-${CHANGES}"
+          NOTES=$(printf "## What's Changed\n%s" "$CHANGES")
           if [ -n "$PREV_TAG" ]; then
-            NOTES="${NOTES}
-
-**Full Changelog**: https://github.com/${GITHUB_REPOSITORY}/compare/${PREV_TAG}...${TAG}"
+            NOTES=$(printf "%s\n\n**Full Changelog**: https://github.com/%s/compare/%s...%s" "$NOTES" "$GITHUB_REPOSITORY" "$PREV_TAG" "$TAG")
           fi
           if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             gh release upload "$TAG" "$HQX" "$SEA" "$APP" "$OPUS_HQX" "$OPUS_BIN" --repo "$GITHUB_REPOSITORY" --clobber
