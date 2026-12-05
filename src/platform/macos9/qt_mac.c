@@ -1050,49 +1050,43 @@ static void hls_cleanup(MacQtPlayer *q)
     q->hls_err[0] = 0;
 }
 
-static void hls_cb_response(void *ctx, const AuHttpResponse *r)
+static void hls_cb_response(void *ctx, AuHttpTransfer *t, const AuHttpResponse *r)
 {
     MacQtPlayer *q = ctx;
-    if (!q || !q->hls_mode)
+    if (!q || !q->hls_mode || t != q->hls_xfer)
         return;
-    if (r->final_url && r->final_url[0]) {
+    if (r->url && r->url[0]) {
         au_free(q->hls_xfer_final_url);
-        q->hls_xfer_final_url = au_strndup(r->final_url, strlen(r->final_url));
+        q->hls_xfer_final_url = au_strndup(r->url, strlen(r->url));
     }
     if (r->status < 200 || r->status >= 300) {
         snprintf(q->hls_err, sizeof q->hls_err, "HLS HTTP error %d", r->status);
         q->hls_pending_err = true;
-        if (q->hls_xfer) {
-            AuHttpTransfer *t = q->hls_xfer;
-            q->hls_xfer = NULL;
-            au_http_cancel(t);
-        }
+        q->hls_xfer = NULL;
+        au_http_cancel(t);
     }
 }
 
-static void hls_cb_data(void *ctx, const uint8_t *data, size_t len)
+static void hls_cb_data(void *ctx, AuHttpTransfer *t, const void *data, size_t len)
 {
     MacQtPlayer *q = ctx;
-    if (!q || !q->hls_mode || q->hls_pending_err || len == 0)
+    if (!q || !q->hls_mode || t != q->hls_xfer || q->hls_pending_err || len == 0)
         return;
     size_t cap = q->hls_fetching_pl ? (512u * 1024u) : (4u * 1024u * 1024u);
     if (q->hls_buf.len + len > cap) {
         snprintf(q->hls_err, sizeof q->hls_err, "HLS %s too large for RAM", q->hls_fetching_pl ? "playlist" : "segment");
         q->hls_pending_err = true;
-        if (q->hls_xfer) {
-            AuHttpTransfer *t = q->hls_xfer;
-            q->hls_xfer = NULL;
-            au_http_cancel(t);
-        }
+        q->hls_xfer = NULL;
+        au_http_cancel(t);
         return;
     }
     au_buf_append(&q->hls_buf, data, len);
 }
 
-static void hls_cb_done(void *ctx, AuNetError err)
+static void hls_cb_done(void *ctx, AuHttpTransfer *t, AuNetError err)
 {
     MacQtPlayer *q = ctx;
-    if (!q)
+    if (!q || t != q->hls_xfer)
         return;
     q->hls_xfer = NULL;
     if (!q->hls_mode || q->hls_pending_err)
