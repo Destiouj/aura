@@ -1248,6 +1248,22 @@ static JSValue n_set_checked(JSContext *ctx, JSValueConst this_val, int argc, JS
     return JS_UNDEFINED;
 }
 
+static JSValue n_media_play(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv)
+{
+    (void)this_val;
+    AuJs *js = js_of_ctx(ctx);
+    AuElement *el = argc > 0 ? arg_el(js, argv[0]) : NULL;
+    if (!el || argc < 2 || !js->hooks.media_play)
+        return JS_UNDEFINED;
+    const char *url = JS_ToCString(ctx, argv[1]);
+    if (!url)
+        return JS_EXCEPTION;
+    if (url[0])
+        js->hooks.media_play(js->hooks.ctx, el, url);
+    JS_FreeCString(ctx, url);
+    return JS_UNDEFINED;
+}
+
 static JSValue n_state(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv)
 {
     AuJs *js = js_of_ctx(ctx);
@@ -1364,6 +1380,7 @@ static const JSCFunctionListEntry natives2[] = {
     JS_CFUNC_MAGIC_DEF("storageEstimate", 1, n_storage, AU_JS_STORAGE_ESTIMATE),
     JS_CFUNC_MAGIC_DEF("storageKeys", 1, n_storage, AU_JS_STORAGE_MATCH + 1),
     JS_CFUNC_DEF("mediaMatches", 1, n_media_matches),
+    JS_CFUNC_DEF("mediaPlay", 2, n_media_play),
     JS_CFUNC_DEF("setFocus", 2, n_set_focus),
     JS_CFUNC_DEF("setChecked", 2, n_set_checked),
     JS_CFUNC_DEF("state", 1, n_state),

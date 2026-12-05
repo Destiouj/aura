@@ -386,6 +386,9 @@ bool au_dv_sheets_block_scripts(const AuDocView *dv);
  * (au_layout_take_damage). */
 void au_dv_invalidate_damage(AuDocView *dv);
 
+/* Script called HTMLMediaElement.play() on el with url. */
+void au_dv_media_play(AuDocView *dv, AuElement *el, const char *url);
+
 /* An entry point of the view: what it interns belongs to the page's atom
  * scope. DV_ENTRY(ret, name, params, args) defines the public function
  * as a call of name##_in, the body that follows, inside the scope. */

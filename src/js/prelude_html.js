@@ -1105,11 +1105,34 @@ Audio.prototype = HTMLAudioElement.prototype;
 defGlobal('Audio', Audio);
 
 defProps(HTMLMediaElement.prototype, {
+    get src() {
+        const v = this.getAttribute('src');
+        return v ? resolveUrl(v) : '';
+    },
+    set src(v) {
+        const s = v == null ? '' : str(v);
+        this.setAttribute('src', s);
+        if (s) {
+            const self = this;
+            queueMicrotask(() => {
+                try {
+                    self.dispatchEvent(new Event('loadstart'));
+                    self.dispatchEvent(new Event('loadedmetadata'));
+                    self.dispatchEvent(new Event('canplay'));
+                    self.dispatchEvent(new Event('canplaythrough'));
+                    if (self.autoplay && self.currentSrc && N.mediaPlay)
+                        N.mediaPlay(self, self.currentSrc);
+                } catch (_) {}
+            });
+        }
+    },
     play() {
         const src = this.currentSrc;
         if (!src)
             return Promise.reject(domErr('No media source available', 'NotSupportedError'));
         this._auPaused = false;
+        if (N.mediaPlay)
+            N.mediaPlay(this, src);
         const self = this;
         queueMicrotask(() => {
             try {
@@ -1132,6 +1155,9 @@ defProps(HTMLMediaElement.prototype, {
                 self.dispatchEvent(new Event('loadstart'));
                 self.dispatchEvent(new Event('loadedmetadata'));
                 self.dispatchEvent(new Event('canplay'));
+                self.dispatchEvent(new Event('canplaythrough'));
+                if (self.autoplay && N.mediaPlay)
+                    N.mediaPlay(self, src);
             } catch (_) {}
         });
     },

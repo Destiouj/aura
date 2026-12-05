@@ -303,6 +303,12 @@ static void h_focus_changed(void *ctx, AuElement *el)
     au_forms_script_focus(s->dv, el);
 }
 
+static void h_media_play(void *ctx, AuElement *el, const char *url)
+{
+    AuDocScript *s = ctx;
+    au_dv_media_play(s->dv, el, url);
+}
+
 static void h_submit_form(void *ctx, AuElement *form, AuElement *submitter, const char *const *extra, size_t nextra)
 {
     AuDocScript *s = ctx;
@@ -840,6 +846,7 @@ static bool ensure_js(AuDocScript *s)
     h.confirm = h_confirm;
     h.prompt = h_prompt;
     h.focus_changed = h_focus_changed;
+    h.media_play = h_media_play;
     h.submit_form = h_submit_form;
     if (au_dv_callbacks(s->dv)->random)
         h.random = h_random;

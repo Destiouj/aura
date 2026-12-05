@@ -1431,6 +1431,19 @@ bool mac_qt_play(MacQtPlayer *q, const char *url, AuIRect doc_rect, AuIRect page
 {
     if (!q || !url || !url[0])
         return false;
+    /* Deduplicate repeated JS video.play() calls for the same active stream. */
+    if ((q->state == QT_FETCHING || q->state == QT_PLAYING) && q->url && strcmp(q->url, url) == 0) {
+        q->doc_rect = doc_rect;
+        q->page_rect = page_rect;
+        q->scroll_x = scroll_x;
+        q->scroll_y = scroll_y;
+        compute_rects(q);
+        if (q->state == QT_PLAYING)
+            apply_mc_geometry(q, false);
+        else
+            inval_clip(q);
+        return true;
+    }
     mac_qt_stop(q);
 
     q->doc_rect = doc_rect;
