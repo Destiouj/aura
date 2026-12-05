@@ -1105,17 +1105,75 @@ Audio.prototype = HTMLAudioElement.prototype;
 defGlobal('Audio', Audio);
 
 defProps(HTMLMediaElement.prototype, {
-    play() { return Promise.reject(domErr('Media playback is not supported', 'NotSupportedError')); },
-    pause() {},
-    load() {},
+    get src() {
+        const v = this.getAttribute('src');
+        return v ? resolveUrl(v) : '';
+    },
+    set src(v) {
+        const s = v == null ? '' : str(v);
+        this.setAttribute('src', s);
+        if (s) {
+            const self = this;
+            queueMicrotask(() => {
+                try {
+                    self.dispatchEvent(new Event('loadstart'));
+                    self.dispatchEvent(new Event('loadedmetadata'));
+                    self.dispatchEvent(new Event('canplay'));
+                    self.dispatchEvent(new Event('canplaythrough'));
+                    if (self.autoplay && self.currentSrc && N.mediaPlay)
+                        N.mediaPlay(self, self.currentSrc);
+                } catch (_) {}
+            });
+        }
+    },
+    play() {
+        const src = this.currentSrc;
+        if (!src)
+            return Promise.reject(domErr('No media source available', 'NotSupportedError'));
+        this._auPaused = false;
+        if (N.mediaPlay)
+            N.mediaPlay(this, src);
+        const self = this;
+        queueMicrotask(() => {
+            try {
+                self.dispatchEvent(new Event('loadstart'));
+                self.dispatchEvent(new Event('loadedmetadata'));
+                self.dispatchEvent(new Event('canplay'));
+                self.dispatchEvent(new Event('play'));
+                self.dispatchEvent(new Event('playing'));
+            } catch (_) {}
+        });
+        return Promise.resolve();
+    },
+    pause() { this._auPaused = true; },
+    load() {
+        const src = this.currentSrc;
+        if (!src) return;
+        const self = this;
+        queueMicrotask(() => {
+            try {
+                self.dispatchEvent(new Event('loadstart'));
+                self.dispatchEvent(new Event('loadedmetadata'));
+                self.dispatchEvent(new Event('canplay'));
+                self.dispatchEvent(new Event('canplaythrough'));
+                if (self.autoplay && N.mediaPlay)
+                    N.mediaPlay(self, src);
+            } catch (_) {}
+        });
+    },
     canPlayType(type) {
         const s = String(type || '').toLowerCase().trim();
         const mime = s.split(';')[0].trim();
-        if (mime === 'video/mp4' || mime === 'video/x-m4v' || mime === 'video/quicktime')
+        if (mime === 'video/mp4' || mime === 'video/x-m4v' || mime === 'video/quicktime' ||
+            mime === 'audio/mp4' || mime === 'audio/x-m4a' || mime === 'audio/aac' ||
+            mime === 'audio/webm' || mime === 'video/webm')
             return s.indexOf('codecs=') >= 0 ? 'probably' : 'maybe';
+        if (mime === 'application/vnd.apple.mpegurl' || mime === 'application/x-mpegurl' ||
+            mime === 'audio/mpegurl' || mime === 'audio/x-mpegurl')
+            return 'maybe';
         return '';
     },
-    get paused() { return true; },
+    get paused() { return this._auPaused !== false; },
     get ended() { return false; },
     get currentTime() { return 0; },
     set currentTime(v) {},
@@ -1124,10 +1182,14 @@ defProps(HTMLMediaElement.prototype, {
     set volume(v) {},
     get muted() { return false; },
     set muted(v) {},
-    get readyState() { return 0; },
-    get networkState() { return 3; },
+    get readyState() { return this.currentSrc ? 4 : 0; },
+    get networkState() { return this.currentSrc ? 1 : 3; },
     get error() { return null; },
-    get currentSrc() { return ''; },
+    get currentSrc() {
+        if (this.src) return this.src;
+        const s = this.querySelector && this.querySelector('source[src]');
+        return s ? (s.src || s.getAttribute('src') || '') : '';
+    },
     get playbackRate() { return 1; },
     set playbackRate(v) {},
     get defaultPlaybackRate() { return 1; },

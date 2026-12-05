@@ -2508,7 +2508,21 @@ static char *video_element_url(AuDocView *dv, AuElement *video)
         if (!fallback)
             fallback = ss;
     }
-    return fallback ? au_url_resolve_dup(dv->base, fallback) : NULL;
+    if (fallback)
+        return au_url_resolve_dup(dv->base, fallback);
+    /* Fallback: players like Bitmovin/Brightcove/BFMTV often annotate a wrapper
+     * element with data-video-url="..." pointing at the HLS .m3u8 stream. */
+    for (AuNode *p = &video->node; p; p = p->parent) {
+        AuElement *pe = au_as_element(p);
+        if (!pe)
+            continue;
+        const char *du = attr(pe, "data-video-url");
+        if (!du || !*du)
+            du = attr(pe, "data-hls-url");
+        if (du && *du && au_mp4_is_video_type(NULL, du))
+            return au_url_resolve_dup(dv->base, du);
+    }
+    return NULL;
 }
 
 static AuElement *find_video_ancestor(AuNode *n)
@@ -2517,6 +2531,67 @@ static AuElement *find_video_ancestor(AuNode *n)
         if (au_is_html_element(p, AU_ATOM_video))
             return au_as_element(p);
     return NULL;
+}
+
+static AuElement *find_video_at_point(AuDocView *dv, int x, int y)
+{
+    if (!dv || !dv->doc || !dv->layout)
+        return NULL;
+    for (AuNode *cur = au_node_next(&dv->doc->node, &dv->doc->node); cur;
+         cur = au_node_next(cur, &dv->doc->node)) {
+        if (!au_is_html_element(cur, AU_ATOM_video))
+            continue;
+        AuElement *ve = au_as_element(cur);
+        AuRect b;
+        if (!au_layout_element_rect(dv->layout, ve, &b))
+            continue;
+        int x0 = au_f2px(b.x), y0 = au_f2px(b.y);
+        int x1 = au_f2px(b.x + b.w), y1 = au_f2px(b.y + b.h);
+        if (x >= x0 && x < x1 && y >= y0 && y < y1)
+            return ve;
+    }
+    return NULL;
+}
+
+void au_dv_media_play(AuDocView *dv, AuElement *el, const char *url)
+{
+    if (!dv || !el || !url || !url[0])
+        return;
+    AuDocView *top = au_dv_top(dv);
+    if (!top || !top->cb.video_play)
+        return;
+    char *vurl = au_url_resolve_dup(dv->base, url);
+    if (!vurl || !vurl[0]) {
+        au_free(vurl);
+        return;
+    }
+    if (!au_mp4_is_video_type(NULL, vurl)) {
+        au_free(vurl);
+        return;
+    }
+    au_docview_update(dv);
+    AuRect b = {0, 0, 0, 0};
+    bool got = false;
+    for (AuNode *n = &el->node; n; n = n->parent) {
+        AuElement *pe = au_as_element(n);
+        if (!pe)
+            continue;
+        AuRect r;
+        if (au_layout_element_rect(dv->layout, pe, &r) && r.w >= 64 && r.h >= 36) {
+            b = r;
+            got = true;
+            break;
+        }
+    }
+    AuIRect dr;
+    if (got) {
+        dr = (AuIRect){au_f2px(b.x), au_f2px(b.y), au_f2px(b.x + b.w), au_f2px(b.y + b.h)};
+        dr = au_docview_rect_to_top(dv, dr);
+    } else {
+        dr = (AuIRect){16, 16, 496, 302};
+    }
+    top->cb.video_play(top->cb.ctx, top, vurl, dr);
+    au_free(vurl);
 }
 
 bool au_docview_first_video_rect(AuDocView *dv, AuIRect *out)
@@ -2753,8 +2828,10 @@ DV_ENTRY(bool, mouse, (AuDocView * dv, const AuEvent *ev), (dv, ev))
             }
             au_free(url);
             used = true;
-        } else if (follow) {
+        } else {
             AuElement *vid = find_video_ancestor(r.node);
+            if (!vid)
+                vid = find_video_at_point(dv, ev->x, ev->y);
             AuDocView *top = au_dv_top(dv);
             if (vid && top->cb.video_play) {
                 AuRect b;

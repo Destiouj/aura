@@ -2,6 +2,7 @@
 #include "qt_mac.h"
 
 #include "mac.h"
+#include "media/hls.h"
 #include "media/mp4ref.h"
 #include "net/net.h"
 
@@ -36,6 +37,7 @@ typedef pascal long (*QtGetMovieLoadStateProc)(AuQtMovie theMovie);
 typedef pascal void (*QtDisposeMovieProc)(AuQtMovie theMovie);
 typedef pascal void (*QtSetMovieGWorldProc)(AuQtMovie theMovie, CGrafPtr port, GDHandle gdh);
 typedef pascal void (*QtStopMovieProc)(AuQtMovie theMovie);
+typedef pascal Boolean (*QtIsMovieDoneProc)(AuQtMovie theMovie);
 typedef pascal void (*QtMoviesTaskProc)(AuQtMovie theMovie, long maxMilliSecsToUse);
 typedef pascal AuQtMC (*QtNewMovieControllerProc)(AuQtMovie theMovie, const Rect *movieRect, long someFlags);
 typedef pascal void (*QtDisposeMovieControllerProc)(AuQtMC mc);
@@ -64,6 +66,7 @@ static struct {
     QtDisposeMovieProc DisposeMovie;
     QtSetMovieGWorldProc SetMovieGWorld;
     QtStopMovieProc StopMovie;
+    QtIsMovieDoneProc IsMovieDone;
     QtMoviesTaskProc MoviesTask;
     QtNewMovieControllerProc NewMovieController;
     QtDisposeMovieControllerProc DisposeMovieController;
@@ -114,6 +117,7 @@ void mac_qt_init(void)
     QT.DisposeMovie = (QtDisposeMovieProc)find_sym(conn, (const unsigned char *)"\pDisposeMovie");
     QT.SetMovieGWorld = (QtSetMovieGWorldProc)find_sym(conn, (const unsigned char *)"\pSetMovieGWorld");
     QT.StopMovie = (QtStopMovieProc)find_sym(conn, (const unsigned char *)"\pStopMovie");
+    QT.IsMovieDone = (QtIsMovieDoneProc)find_sym(conn, (const unsigned char *)"\pIsMovieDone");
     QT.MoviesTask = (QtMoviesTaskProc)find_sym(conn, (const unsigned char *)"\pMoviesTask");
     QT.NewMovieController = (QtNewMovieControllerProc)find_sym(conn, (const unsigned char *)"\pNewMovieController");
     QT.DisposeMovieController =
@@ -233,6 +237,28 @@ struct MacQtPlayer {
     char save_err[128];
     AuHttpTransfer *save_xfer;
 
+    /* HLS (.m3u8) multi-segment HTTP/HTTPS streaming state */
+    bool hls_mode;
+    bool hls_is_vod;
+    uint32_t hls_target_dur_s;
+    char *hls_media_url;
+    AuHlsPlaylist hls_pl;
+    int hls_next_idx;
+    uint64_t hls_last_seq;
+    bool hls_have_seq;
+    unsigned long hls_refresh_tick;
+    AuHttpTransfer *hls_xfer;
+    bool hls_fetching_pl;
+    AuBuf hls_buf;
+    char *hls_xfer_final_url;
+    bool hls_pending_pl_done;
+    bool hls_pending_seg_done;
+    bool hls_pending_err;
+    char hls_err[128];
+    AuQtMovie hls_next_movie;
+    bool hls_has_next_file;
+    FSSpec hls_next_spec;
+
     char status_msg[128];
 };
 
@@ -251,6 +277,11 @@ static bool rect_eq(AuIRect a, AuIRect b)
 static bool is_http_url(const char *u)
 {
     return u && strlen(u) >= 7 && au_ieq(u, 7, "http://", 7);
+}
+
+static bool is_http_or_https_url(const char *u)
+{
+    return is_http_url(u) || (u && strlen(u) >= 8 && au_ieq(u, 8, "https://", 8));
 }
 
 static void set_counted(MacQtPlayer *q, bool on)
@@ -709,7 +740,7 @@ static void start_http_fetch(MacQtPlayer *q, const char *url, int64_t range_star
 
 /* ---- Write reference .mov and embed MovieController ---- */
 
-static bool write_temp_mov(MacQtPlayer *q, const uint8_t *bytes, size_t len, OSErr *out_err)
+static bool write_temp_mov_spec(const uint8_t *bytes, size_t len, FSSpec *out_spec, OSErr *out_err)
 {
     short vref = 0;
     long dir = 0;
@@ -760,7 +791,14 @@ static bool write_temp_mov(MacQtPlayer *q, const uint8_t *bytes, size_t len, OSE
         return false;
     }
 
-    q->tmp_spec = spec;
+    *out_spec = spec;
+    return true;
+}
+
+static bool write_temp_mov(MacQtPlayer *q, const uint8_t *bytes, size_t len, OSErr *out_err)
+{
+    if (!write_temp_mov_spec(bytes, len, &q->tmp_spec, out_err))
+        return false;
     q->has_tmp_file = true;
     return true;
 }
@@ -972,6 +1010,340 @@ static void open_movie_from_moov(MacQtPlayer *q)
     SetPort(saved);
 }
 
+/* ---- HLS (.m3u8) live & VOD multi-segment playback ---- */
+
+static void hls_cleanup(MacQtPlayer *q)
+{
+    if (q->hls_xfer) {
+        au_http_cancel(q->hls_xfer);
+        q->hls_xfer = NULL;
+    }
+    if (q->hls_next_movie) {
+        GrafPtr saved;
+        GetPort(&saved);
+        SetPort((GrafPtr)q->win);
+        QT.DisposeMovie(q->hls_next_movie);
+        q->hls_next_movie = NULL;
+        SetPort(saved);
+    }
+    if (q->hls_has_next_file) {
+        FSpDelete(&q->hls_next_spec);
+        q->hls_has_next_file = false;
+    }
+    au_buf_free(&q->hls_buf);
+    au_free(q->hls_xfer_final_url);
+    q->hls_xfer_final_url = NULL;
+    au_free(q->hls_media_url);
+    q->hls_media_url = NULL;
+    au_hls_playlist_free(&q->hls_pl);
+    q->hls_mode = false;
+    q->hls_is_vod = false;
+    q->hls_target_dur_s = 6;
+    q->hls_next_idx = 0;
+    q->hls_last_seq = 0;
+    q->hls_have_seq = false;
+    q->hls_refresh_tick = 0;
+    q->hls_fetching_pl = false;
+    q->hls_pending_pl_done = false;
+    q->hls_pending_seg_done = false;
+    q->hls_pending_err = false;
+    q->hls_err[0] = 0;
+}
+
+static void hls_cb_response(void *ctx, AuHttpTransfer *t, const AuHttpResponse *r)
+{
+    MacQtPlayer *q = ctx;
+    if (!q || !q->hls_mode || t != q->hls_xfer)
+        return;
+    if (r->url && r->url[0]) {
+        au_free(q->hls_xfer_final_url);
+        q->hls_xfer_final_url = au_strndup(r->url, strlen(r->url));
+    }
+    if (r->status < 200 || r->status >= 300) {
+        snprintf(q->hls_err, sizeof q->hls_err, "HLS HTTP error %d", r->status);
+        q->hls_pending_err = true;
+        q->hls_xfer = NULL;
+        au_http_cancel(t);
+    }
+}
+
+static void hls_cb_data(void *ctx, AuHttpTransfer *t, const void *data, size_t len)
+{
+    MacQtPlayer *q = ctx;
+    if (!q || !q->hls_mode || t != q->hls_xfer || q->hls_pending_err || len == 0)
+        return;
+    size_t cap = q->hls_fetching_pl ? (512u * 1024u) : (4u * 1024u * 1024u);
+    if (q->hls_buf.len + len > cap) {
+        snprintf(q->hls_err, sizeof q->hls_err, "HLS %s too large for RAM", q->hls_fetching_pl ? "playlist" : "segment");
+        q->hls_pending_err = true;
+        q->hls_xfer = NULL;
+        au_http_cancel(t);
+        return;
+    }
+    au_buf_append(&q->hls_buf, data, len);
+}
+
+static void hls_cb_done(void *ctx, AuHttpTransfer *t, AuNetError err)
+{
+    MacQtPlayer *q = ctx;
+    if (!q || t != q->hls_xfer)
+        return;
+    q->hls_xfer = NULL;
+    if (!q->hls_mode || q->hls_pending_err)
+        return;
+    if (err != AU_NET_OK) {
+        snprintf(q->hls_err, sizeof q->hls_err, "HLS network error: %s", au_net_error_name(err));
+        q->hls_pending_err = true;
+        return;
+    }
+    if (q->hls_fetching_pl)
+        q->hls_pending_pl_done = true;
+    else
+        q->hls_pending_seg_done = true;
+}
+
+static void hls_start_fetch(MacQtPlayer *q, const char *url, bool is_pl)
+{
+    AuNet *net = g_app ? au_app_net(g_app) : NULL;
+    if (!net) {
+        set_error(q, "Network stack is not available");
+        return;
+    }
+    if (q->hls_xfer) {
+        au_http_cancel(q->hls_xfer);
+        q->hls_xfer = NULL;
+    }
+    au_buf_free(&q->hls_buf);
+    au_buf_init(&q->hls_buf);
+    au_free(q->hls_xfer_final_url);
+    q->hls_xfer_final_url = au_strndup(url, strlen(url));
+    q->hls_fetching_pl = is_pl;
+    q->hls_pending_pl_done = false;
+    q->hls_pending_seg_done = false;
+    q->hls_pending_err = false;
+    q->hls_err[0] = 0;
+
+    AuHttpRequest rq;
+    au_http_request_init(&rq, url);
+    rq.dest = AU_DEST_EMPTY;
+    rq.mode = AU_MODE_NO_CORS;
+    rq.no_cache = true;
+    rq.allow_http_fallback = true;
+
+    AuHttpCallbacks cb;
+    memset(&cb, 0, sizeof cb);
+    cb.ctx = q;
+    cb.response = hls_cb_response;
+    cb.data = hls_cb_data;
+    cb.done = hls_cb_done;
+
+    q->hls_xfer = au_http_start(net, &rq, &cb);
+    au_http_request_free(&rq);
+    if (!q->hls_xfer && !q->movie)
+        set_error(q, "Could not start HLS request");
+}
+
+static bool hls_attach_movie(MacQtPlayer *q, AuQtMovie movie, const FSSpec *spec)
+{
+    GrafPtr saved;
+    GetPort(&saved);
+    SetPort((GrafPtr)q->win);
+
+    if (q->movie && QT.StopMovie)
+        QT.StopMovie(q->movie);
+    if (q->mc) {
+        QT.DisposeMovieController(q->mc);
+        q->mc = NULL;
+    }
+    if (q->movie) {
+        QT.DisposeMovie(q->movie);
+        q->movie = NULL;
+    }
+    if (q->has_tmp_file) {
+        FSpDelete(&q->tmp_spec);
+        q->has_tmp_file = false;
+    }
+
+    q->tmp_spec = *spec;
+    q->has_tmp_file = true;
+    q->tmp_is_self_mov = true;
+
+    QT.SetMovieGWorld(movie, (CGrafPtr)q->win, NULL);
+    compute_rects(q);
+    Rect bounds = to_qd_rect(q->win_rect);
+    AuQtMC mc = QT.NewMovieController(movie, &bounds, kAuQtMcTopLeftMovie | kAuQtMcScaleMovieToFit);
+    if (!mc) {
+        QT.DisposeMovie(movie);
+        SetPort(saved);
+        return false;
+    }
+
+    q->movie = movie;
+    q->mc = mc;
+    q->state = QT_PLAYING;
+    q->status_msg[0] = 0;
+    set_counted(q, true);
+    apply_mc_geometry(q, true);
+    if (QT.MCDoAction) {
+        QT.MCDoAction(q->mc, kAuQtMcActionPlay, (void *)0x00010000L);
+        q->auto_started = true;
+    }
+    if (q->mc_visible)
+        QT.MCDraw(q->mc, q->win);
+    SetPort(saved);
+    return true;
+}
+
+static void hls_maybe_fetch_next(MacQtPlayer *q)
+{
+    if (!q->hls_mode || q->hls_xfer || q->hls_next_movie)
+        return;
+    if (q->hls_next_idx < q->hls_pl.nsegs) {
+        const AuHlsSeg *seg = &q->hls_pl.segs[q->hls_next_idx++];
+        q->hls_last_seq = seg->seq;
+        q->hls_have_seq = true;
+        if (!q->movie)
+            set_status(q, "Loading HLS segment...");
+        hls_start_fetch(q, seg->url, false);
+        return;
+    }
+    if (!q->hls_is_vod && q->hls_media_url && TickCount() >= q->hls_refresh_tick) {
+        hls_start_fetch(q, q->hls_media_url, true);
+    }
+}
+
+static void hls_handle_pl_done(MacQtPlayer *q)
+{
+    const char *base = (q->hls_xfer_final_url && q->hls_xfer_final_url[0]) ? q->hls_xfer_final_url : q->url;
+    AuHlsPlaylist pl;
+    bool ok = au_hls_parse_playlist(q->hls_buf.data ? q->hls_buf.data : "", q->hls_buf.len, base, &pl);
+    au_buf_free(&q->hls_buf);
+    au_buf_init(&q->hls_buf);
+
+    if (!ok) {
+        if (!q->movie)
+            set_error(q, "Could not parse HLS playlist");
+        else
+            q->hls_refresh_tick = TickCount() + 180ul;
+        return;
+    }
+    if (pl.encrypted) {
+        au_hls_playlist_free(&pl);
+        set_error(q, "HLS stream is encrypted (DRM not supported)");
+        return;
+    }
+    if (pl.is_master && pl.best_variant_url) {
+        char *vurl = au_strndup(pl.best_variant_url, strlen(pl.best_variant_url));
+        au_hls_playlist_free(&pl);
+        if (!q->movie)
+            set_status(q, "Selecting Mac OS 9 HLS stream...");
+        hls_start_fetch(q, vurl, true);
+        au_free(vurl);
+        return;
+    }
+
+    au_free(q->hls_media_url);
+    q->hls_media_url = au_strndup(base, strlen(base));
+    q->hls_is_vod = pl.is_vod;
+    q->hls_target_dur_s = pl.target_dur_s ? pl.target_dur_s : 6;
+    au_hls_playlist_free(&q->hls_pl);
+    q->hls_pl = pl;
+
+    if (!q->hls_have_seq) {
+        if (q->hls_is_vod)
+            q->hls_next_idx = 0;
+        else
+            q->hls_next_idx = q->hls_pl.nsegs > 2 ? (q->hls_pl.nsegs - 2) : 0;
+    } else {
+        int idx = q->hls_pl.nsegs;
+        for (int i = 0; i < q->hls_pl.nsegs; i++) {
+            if (q->hls_pl.segs[i].seq > q->hls_last_seq) {
+                idx = i;
+                break;
+            }
+        }
+        q->hls_next_idx = idx;
+    }
+    unsigned long wait_s = q->hls_target_dur_s > 2 ? (q->hls_target_dur_s / 2u) : 2u;
+    q->hls_refresh_tick = TickCount() + wait_s * 60ul;
+    hls_maybe_fetch_next(q);
+}
+
+static void hls_handle_seg_done(MacQtPlayer *q)
+{
+    size_t mov_len = 0;
+    AuTsMovInfo info;
+    uint8_t *mov = au_ts_to_mov((const uint8_t *)q->hls_buf.data, q->hls_buf.len, &mov_len, &info);
+    au_buf_free(&q->hls_buf);
+    au_buf_init(&q->hls_buf);
+
+    if (!mov || mov_len == 0) {
+        au_free(mov);
+        if (!q->movie)
+            set_error(q, "HLS segment has no H.264/AAC TS tracks");
+        else
+            hls_maybe_fetch_next(q);
+        return;
+    }
+
+    FSSpec spec;
+    OSErr werr = noErr;
+    bool wrote = write_temp_mov_spec(mov, mov_len, &spec, &werr);
+    au_free(mov);
+    if (!wrote) {
+        if (!q->movie) {
+            char msg[96];
+            snprintf(msg, sizeof msg, "Could not write HLS temp movie (err %d)", (int)werr);
+            set_error(q, msg);
+        }
+        return;
+    }
+
+    AuQtMovie movie = NULL;
+    short mref = 0;
+    OSErr err = QT.OpenMovieFile(&spec, &mref, fsRdPerm);
+    if (err == noErr) {
+        short res_id = kAuQtMovieInDataForkResID;
+        Boolean changed = false;
+        err = QT.NewMovieFromFile(&movie, mref, &res_id, NULL, (short)kAuQtNewMovieActive, &changed);
+        QT.CloseMovieFile(mref);
+        if (err != noErr)
+            movie = NULL;
+    }
+    if (!movie) {
+        FSpDelete(&spec);
+        if (!q->movie) {
+            char msg[96];
+            snprintf(msg, sizeof msg, "QuickTime could not open HLS segment (err %d)", (int)err);
+            set_error(q, msg);
+        } else {
+            hls_maybe_fetch_next(q);
+        }
+        return;
+    }
+
+    if (!q->movie) {
+        if (!hls_attach_movie(q, movie, &spec)) {
+            FSpDelete(&spec);
+            set_error(q, "QuickTime could not create MovieController");
+            return;
+        }
+        hls_maybe_fetch_next(q);
+    } else {
+        if (q->hls_next_movie) {
+            QT.DisposeMovie(q->hls_next_movie);
+            q->hls_next_movie = NULL;
+        }
+        if (q->hls_has_next_file) {
+            FSpDelete(&q->hls_next_spec);
+            q->hls_has_next_file = false;
+        }
+        q->hls_next_movie = movie;
+        q->hls_next_spec = spec;
+        q->hls_has_next_file = true;
+    }
+}
+
 /* ---- Public API ---- */
 
 MacQtPlayer *mac_qt_new(WindowPtr win)
@@ -987,6 +1359,7 @@ void mac_qt_stop(MacQtPlayer *q)
         return;
     AuIRect old_clip = q->clip_rect;
     abort_save_mov(q, true);
+    hls_cleanup(q);
     if (q->xfer) {
         au_http_cancel(q->xfer);
         q->xfer = NULL;
@@ -1058,6 +1431,19 @@ bool mac_qt_play(MacQtPlayer *q, const char *url, AuIRect doc_rect, AuIRect page
 {
     if (!q || !url || !url[0])
         return false;
+    /* Deduplicate repeated JS video.play() calls for the same active stream. */
+    if ((q->state == QT_FETCHING || q->state == QT_PLAYING) && q->url && strcmp(q->url, url) == 0) {
+        q->doc_rect = doc_rect;
+        q->page_rect = page_rect;
+        q->scroll_x = scroll_x;
+        q->scroll_y = scroll_y;
+        compute_rects(q);
+        if (q->state == QT_PLAYING)
+            apply_mc_geometry(q, false);
+        else
+            inval_clip(q);
+        return true;
+    }
     mac_qt_stop(q);
 
     q->doc_rect = doc_rect;
@@ -1070,8 +1456,24 @@ bool mac_qt_play(MacQtPlayer *q, const char *url, AuIRect doc_rect, AuIRect page
         set_error(q, "QuickTime is not installed on this Mac");
         return false;
     }
+    bool is_hls = au_hls_is_playlist(NULL, url);
+    if (is_hls) {
+        if (!is_http_or_https_url(url)) {
+            set_error(q, "HLS streaming requires an http:// or https:// URL");
+            return false;
+        }
+        q->url = au_strndup(url, strlen(url));
+        q->final_url = au_strndup(url, strlen(url));
+        q->hls_mode = true;
+        q->hls_target_dur_s = 6;
+        q->state = QT_FETCHING;
+        set_counted(q, true);
+        set_status(q, "Loading HLS playlist...");
+        hls_start_fetch(q, q->url, true);
+        return true;
+    }
     if (!is_http_url(url)) {
-        set_error(q, "QuickTime streaming currently supports http:// URLs");
+        set_error(q, "QuickTime streaming currently supports http:// URLs (or https:// .m3u8 HLS)");
         return false;
     }
 
@@ -1438,6 +1840,31 @@ void mac_qt_idle(MacQtPlayer *q)
     if (!q || q->state == QT_IDLE)
         return;
 
+    /* Drive HLS (.m3u8) live & VOD segment state machine */
+    if (q->hls_mode) {
+        if (q->hls_pending_err) {
+            q->hls_pending_err = false;
+            if (!q->movie) {
+                char msg[128];
+                snprintf(msg, sizeof msg, "%s", q->hls_err[0] ? q->hls_err : "HLS stream error");
+                set_error(q, msg);
+                return;
+            }
+            /* Tolerate transient live segment/playlist hiccups while playing */
+            q->hls_refresh_tick = TickCount() + 180ul;
+        }
+        if (q->hls_pending_pl_done) {
+            q->hls_pending_pl_done = false;
+            hls_handle_pl_done(q);
+            return;
+        }
+        if (q->hls_pending_seg_done) {
+            q->hls_pending_seg_done = false;
+            hls_handle_seg_done(q);
+            return;
+        }
+    }
+
     if (q->pending_fail) {
         char msg[128];
         snprintf(msg, sizeof msg, "%s", q->status_msg);
@@ -1531,7 +1958,23 @@ void mac_qt_idle(MacQtPlayer *q)
             QT.MCDoAction(q->mc, kAuQtMcActionPlay, (void *)0x00010000L);
             q->auto_started = true;
         }
+        bool done = (q->hls_mode && q->movie && QT.IsMovieDone && QT.IsMovieDone(q->movie));
         SetPort(saved);
+
+        if (q->hls_mode) {
+            if (done && q->hls_next_movie) {
+                AuQtMovie next_m = q->hls_next_movie;
+                FSSpec next_s = q->hls_next_spec;
+                q->hls_next_movie = NULL;
+                q->hls_has_next_file = false;
+                if (hls_attach_movie(q, next_m, &next_s))
+                    hls_maybe_fetch_next(q);
+                else
+                    FSpDelete(&next_s);
+            } else if (!q->hls_next_movie && !q->hls_xfer) {
+                hls_maybe_fetch_next(q);
+            }
+        }
     }
 }
 
